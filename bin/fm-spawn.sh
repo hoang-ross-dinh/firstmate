@@ -496,19 +496,21 @@
 #   `approve-for-me` or `restricted` before mutation.
 # Claude auto-compact window (config/claude-crew-autocompact-window):
 #   Optional. One integer token count from 100000 to 1000000 (whitespace
-#   trimmed). When present, every claude ship and scout launch, on spawn and
-#   relaunch, carries CLAUDE_CODE_AUTO_COMPACT_WINDOW=<value>. A secondmate
-#   launch never does, other harnesses are unchanged, and an absent file leaves
-#   the launch byte-identical. Any other content, or an unreadable file, refuses
-#   the spawn before any endpoint, worktree, or record exists. The file is not
+#   trimmed). When present, every claude ship, scout, and secondmate launch, on
+#   spawn and relaunch, carries CLAUDE_CODE_AUTO_COMPACT_WINDOW=<value>. A
+#   secondmate gets the spawning (primary) home's value, since its own home
+#   holds no copy. Other harnesses are unchanged, and an absent file leaves the
+#   launch byte-identical. Any other content, or an unreadable file, refuses the
+#   spawn before any endpoint, worktree, or record exists. The file is not
 #   inherited into secondmate homes.
 #   --autocompact-window <tokens> sets the same variable for one claude ship or
 #   scout launch and wins over the file (flag, then file, then none). It takes
 #   the same 100000-1000000 integer, and anything else refuses the spawn. It is
-#   refused on a secondmate and on a non-claude harness. The value is recorded
-#   as autocompact_window= in state/<id>.meta, so --relaunch replays it (the
-#   flag itself is refused on a relaunch) and a relaunch onto another harness
-#   drops it. A window taken from the file is never recorded.
+#   refused on a secondmate (the file is its only source) and on a non-claude
+#   harness. The value is recorded as autocompact_window= in state/<id>.meta, so
+#   --relaunch replays it (the flag itself is refused on a relaunch) and a
+#   relaunch onto another harness drops it. A window taken from the file is
+#   never recorded.
 # Claude conversation continuity:
 #   Every claude ship and scout launch is given its own --session-id and records
 #   it as claude_session= in state/<id>.meta. A relaunch of a claude worker that
@@ -7665,7 +7667,7 @@ if [ -n "$WORKER_ACCOUNT" ]; then
 elif [ "$HARNESS" = claude ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
   LAUNCH="CLAUDE_CONFIG_DIR=$(shell_quote "$CLAUDE_CONFIG_DIR") $LAUNCH"
 fi
-if [ "$HARNESS" = claude ] && [ "$KIND" != secondmate ] && [ -n "$CLAUDE_COMPACT_WINDOW" ]; then
+if [ "$HARNESS" = claude ] && [ -n "$CLAUDE_COMPACT_WINDOW" ]; then
   LAUNCH="CLAUDE_CODE_AUTO_COMPACT_WINDOW=$CLAUDE_COMPACT_WINDOW $LAUNCH"
 fi
 if [ "$KIND" = secondmate ]; then

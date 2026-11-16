@@ -1327,6 +1327,52 @@ test_secondmate_claude_relaunch_keeps_local_settings() {
   pass "fm-control relaunch: a claude secondmate keeps settings.local.json and retires the state settings file and the Stop pointer"
 }
 
+# A claude secondmate's own home holds no copy of the crew auto-compact window,
+# so its relaunch must read the primary home's file. Synthetic values only.
+test_secondmate_claude_relaunch_carries_the_autocompact_window() {
+  local dir home meta var=CLAUDE_CODE_AUTO_COMPACT_WINDOW out rc
+  dir=$(new_case smwin smw)
+  home="$dir/home"
+  meta="$home/state/smw.meta"
+  mkdir -p "$home/config" "$home/data/smw"
+  printf 'claude\n' > "$home/config/secondmate-harness"
+  printf '# secondmate brief\n' > "$home/data/smw/brief.md"
+  fm_git_worktree "$dir/proj" "$dir/smhome" sm-win-branch
+  mkdir -p "$dir/smhome/state" "$dir/smhome/data" "$dir/smhome/bin"
+  printf 'smw\n' > "$dir/smhome/.fm-secondmate-home"
+  printf '# agents\n' > "$dir/smhome/AGENTS.md"
+  {
+    echo "window=fmses:fm-smw"
+    echo "endpoint_task_id=smw"
+    echo "worktree=$dir/smhome"
+    echo "project=$dir/smhome"
+    echo "harness=claude"
+    echo "kind=secondmate"
+    echo "mode=secondmate"
+    echo "yolo=off"
+    echo "model=default"
+    echo "effort=default"
+    echo "home=$dir/smhome"
+  } > "$meta"
+  printf '%s\n' "fm-smw" > "$dir/fake/windows"
+  printf '%s' "$dir/smhome" > "$dir/fake/cwd"
+
+  printf '350000\n' > "$home/config/claude-crew-autocompact-window"
+  out=$(run_control "$dir" smw relaunch); rc=$?
+  expect_code 0 "$rc" "a claude secondmate relaunch should succeed"$'\n'"$out"
+  assert_grep "$var=350000 " "$dir/fake/literal" "the relaunch must carry the primary home's window"
+  assert_no_grep "autocompact_window" "$meta" "a file window must not be recorded"
+
+  # No file: the relaunch adds nothing.
+  rm -f "$home/config/claude-crew-autocompact-window"
+  : > "$dir/fake/literal"
+  printf '%s\n' "fm-smw" > "$dir/fake/windows"
+  out=$(run_control "$dir" smw relaunch); rc=$?
+  expect_code 0 "$rc" "relaunch with no window file should succeed"$'\n'"$out"
+  assert_no_grep "$var" "$dir/fake/literal" "an absent file must add no window variable"
+  pass "fm-control relaunch: a claude secondmate carries the primary home's auto-compact window"
+}
+
 # The captain's per-mate override line must win at the relaunch decision, so a
 # later change to the default pin cannot migrate a mate that has its own runtime
 # ruling onto the default. Synthetic mate ids only - no real home's pin values.
@@ -3046,6 +3092,7 @@ test_wiring_removal_failure_refuses_before_replacement_arm
 test_turnend_auth_paths_are_owned_by_the_control_adapter
 test_secondmate_relaunch_picks_up_the_configured_harness_pin
 test_secondmate_claude_relaunch_keeps_local_settings
+test_secondmate_claude_relaunch_carries_the_autocompact_window
 test_secondmate_relaunch_lands_on_the_per_mate_pin
 test_secondmate_relaunch_uses_the_default_for_an_unpinned_mate
 test_secondmate_relaunch_with_a_legacy_pin_file_uses_the_first_line

@@ -2621,7 +2621,7 @@ test_claude_crew_autocompact_window_reaches_workers_only() {
     run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" compact-window-sm-z32 "$sm" --secondmate 2>&1)
   status=$?
   expect_code 0 "$status" "secondmate spawn should succeed"$'\n'"$out"
-  assert_not_contains "$(cat "$LAUNCH_LOG")" "CLAUDE_CODE_AUTO_COMPACT_WINDOW" "a secondmate launch must not carry the window variable"
+  assert_contains "$(cat "$LAUNCH_LOG")" "CLAUDE_CODE_AUTO_COMPACT_WINDOW=350000 " "a secondmate launch must carry the primary home's window"
 
   for bad in 99999 1000001 12abc 1.5 ''; do
     printf '%s\n' "$bad" > "$HOME_DIR/config/claude-crew-autocompact-window"
@@ -2633,7 +2633,38 @@ test_claude_crew_autocompact_window_reaches_workers_only() {
     [ ! -s "$LAUNCH_LOG" ] || fail "an invalid window '$bad' must launch nothing"
     assert_absent "$HOME_DIR/state/compact-window-bad-z33.meta" "refusal must happen before meta is written"
   done
-  pass "config/claude-crew-autocompact-window reaches claude crewmates and scouts only and refuses invalid values"
+  pass "config/claude-crew-autocompact-window reaches claude crewmates, scouts, and secondmates and refuses invalid values"
+}
+
+# A claude secondmate runs in its own home, so the window comes from the
+# primary home that spawns it, and an absent file changes nothing
+# (tests/fm-control-relaunch.test.sh drives the relaunch).
+test_secondmate_launch_carries_the_autocompact_window() {
+  local rec id out status meta sm window_var=CLAUDE_CODE_AUTO_COMPACT_WINDOW
+  id=ac-sm-z50
+  rec=$(make_spawn_case ac-sm claude "$id")
+  read_case_record "$rec"
+  meta="$HOME_DIR/state/$id.meta"
+  sm="$CASE_DIR/secondmate-home"
+  make_seeded_secondmate_home "$sm" "$id"
+
+  # Absent file: no variable and no record, exactly as before.
+  out=$(FM_TEST_CLAUDE_CONFIG_DIR="$CASE_DIR/claude-work"     run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$sm" --secondmate 2>&1)
+  status=$?
+  expect_code 0 "$status" "secondmate spawn without a window file should succeed"$'\n'"$out"
+  assert_not_contains "$(cat "$LAUNCH_LOG")" "$window_var" "an absent file must not add the variable to a secondmate"
+
+  # Present file: the launch carries it and the record pins it.
+  printf '350000\n' > "$HOME_DIR/config/claude-crew-autocompact-window"
+  rm -f "$meta" "$FAKEBIN_DIR/.spawn-window"
+  out=$(FM_TEST_CLAUDE_CONFIG_DIR="$CASE_DIR/claude-work" \
+    run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$sm" --secondmate 2>&1)
+  status=$?
+  expect_code 0 "$status" "secondmate spawn with a window file should succeed"$'\n'"$out"
+  assert_contains "$(cat "$LAUNCH_LOG")" "$window_var=350000 " "a secondmate launch must carry the file's window"
+  assert_not_contains "$(cat "$meta")" "autocompact_window" "a file window must not be recorded"
+
+  pass "a claude secondmate launch carries the primary home window and an absent file changes nothing"
 }
 
 # --autocompact-window sets the same variable for one claude launch: the flag
@@ -2930,6 +2961,7 @@ test_claude_permission_mode_auto_reaches_scout_launch
 test_claude_worker_launch_covers_task_channel_dirs
 test_claude_permission_mode_invalid_refuses_before_endpoint_or_metadata
 test_claude_crew_autocompact_window_reaches_workers_only
+test_secondmate_launch_carries_the_autocompact_window
 test_autocompact_window_flag_overrides_config
 test_autocompact_window_flag_refuses_non_claude_harness
 test_non_claude_harness_ignores_claude_permission_mode

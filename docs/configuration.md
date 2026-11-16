@@ -1465,11 +1465,12 @@ Neither fallback is unrestricted execution, and Firstmate does not change vendor
 
 ## Claude auto-compact window (config/claude-crew-autocompact-window)
 
-The optional local, gitignored `config/claude-crew-autocompact-window` limits the auto-compact window of Claude crewmates and scouts.
+The optional local, gitignored `config/claude-crew-autocompact-window` limits the auto-compact window of Claude crewmates, scouts, and secondmates, so one value governs every Claude worker.
 The file holds one integer token count from 100000 to 1000000, whitespace-trimmed.
-When present, `bin/fm-spawn.sh` adds `CLAUDE_CODE_AUTO_COMPACT_WINDOW=<value>` to every Claude ship and scout launch, on spawn and on relaunch.
+When present, `bin/fm-spawn.sh` adds `CLAUDE_CODE_AUTO_COMPACT_WINDOW=<value>` to every Claude ship, scout, and secondmate launch, on spawn and on relaunch.
 Claude Code caps the value at the model's context window; see its [environment variable reference](https://code.claude.com/docs/en/env-vars).
-Secondmate launches, the primary session, and other harnesses never receive the variable.
+The primary session and other harnesses never receive the variable.
+A secondmate launch takes the value from the primary home that spawns or relaunches it, because the secondmate's own home holds no copy.
 An absent file leaves the launch unchanged.
 Any other content or an unreadable file refuses the spawn before any endpoint, worktree, or task record exists, and the diagnostic names the file and the accepted range.
 The file is read on every spawn and relaunch and is not inherited into secondmate homes.
@@ -1478,7 +1479,7 @@ A per-spawn `--autocompact-window <n>` flag on `bin/fm-spawn.sh` sets the window
 It takes the same integer from 100000 to 1000000 and refuses any other value with a diagnostic that names the flag and the accepted range.
 The precedence is the flag, then the config file, then no variable.
 The launch line carries the value explicitly, so it also beats a value the worker inherits from the tmux server environment.
-The flag is refused on secondmate launches and on a non-Claude harness, because neither receives the variable.
+The flag is refused on secondmate launches, whose only source is the file, and on a non-Claude harness, which never receives the variable.
 The value is recorded in the task record as `autocompact_window=` only when the flag (or an earlier recorded flag) supplied it, and a relaunch replays it.
 A relaunch refuses the flag, like the other recorded launch values, and one that switches to a non-Claude harness drops the recorded value.
 A window that came from the config file is never recorded, so editing the file still reaches the next relaunch.
