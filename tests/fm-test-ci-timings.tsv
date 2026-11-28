@@ -63,6 +63,7 @@ tests/fm-bearings-board-lavish-live-e2e.test.sh	288
 tests/fm-bearings-board-render.test.sh	21223
 tests/fm-bearings-board.test.sh	49868
 tests/fm-bearings-snapshot.test.sh	201764
+tests/fm-board-publish-guard.test.sh	2944
 tests/fm-bootstrap-network-parallel.test.sh	82101
 tests/fm-bootstrap.test.sh	142583
 tests/fm-branch-supervision.test.sh	31324
@@ -220,7 +221,8 @@ tests/fm-quota-array-dispatch-live-e2e.test.sh	186
 tests/fm-quota-choose.test.sh	2966
 tests/fm-read-repetition-live.test.sh	1356
 tests/fm-read-repetition.test.sh	593
-tests/fm-recap-publish.test.sh	187824
+tests/fm-recap-item.test.sh	9245
+tests/fm-recap-publish.test.sh	269351
 tests/fm-record-export-remote-home.test.sh	3914
 tests/fm-record-export.test.sh	16086
 tests/fm-remote-backlog-handoff.test.sh	110303
@@ -276,9 +278,11 @@ tests/fm-sessionstart-instruction-refresh-live-e2e.test.sh	189
 tests/fm-sessionstart-nudge.test.sh	82311
 tests/fm-shared-captain-inheritance.test.sh	10514
 tests/fm-spawn-batch.test.sh	3836
+tests/fm-spawn-claude-session-resume.test.sh	15532
 tests/fm-spawn-compact-adviser-disable-remote.test.sh	80936
 tests/fm-spawn-compact-adviser-disable.test.sh	47269
 tests/fm-spawn-dispatch-profile.test.sh	534028
+tests/fm-spawn-env-scrub.test.sh	23084
 tests/fm-spawn-external-review.test.sh	6926
 tests/fm-spawn-herdr-lease.test.sh	19025
 tests/fm-spawn-manual-pr-text.test.sh	8446
