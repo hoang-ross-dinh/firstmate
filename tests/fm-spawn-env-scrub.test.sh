@@ -106,9 +106,14 @@ test_ship_pane_drops_leaked_names_and_keeps_intended_ones() {
   seen=$(replay_pane "FM_TASK_ID COMPACT_ADVISER_DISABLE GOTMPDIR") \
     || fail "ship: the replayed pane failed to run"
   for n in $SCRUB_NAMES; do
+    # The spawn exports the active home after the scrub, so FM_HOME is checked
+    # for that value below rather than for absence.
+    [ "$n" = FM_HOME ] && continue
     got=$(probe_value "$seen" "$n")
     assert_equals unset "$got" "ship: $n leaked from the pane into the worker"
   done
+  assert_equals "$(cd "$HOME_DIR" && pwd -P)" "$(cd "$(probe_value "$seen" FM_HOME)" && pwd -P)" \
+    "ship: FM_HOME must be the spawning home, set after the scrub"
   assert_equals "ship-open-a1" "$(probe_value "$seen" FM_TASK_ID)" \
     "ship: the task id the spawn exports must reach the worker"
   assert_equals 1 "$(probe_value "$seen" COMPACT_ADVISER_DISABLE)" \
@@ -134,9 +139,14 @@ test_scout_pane_drops_leaked_names() {
   expect_code 0 "$status" "scout spawn should succeed: $out"
   seen=$(replay_pane "FM_TASK_ID") || fail "scout: the replayed pane failed to run"
   for n in $SCRUB_NAMES; do
+    # The spawn exports the active home after the scrub, so FM_HOME is checked
+    # for that value below rather than for absence.
+    [ "$n" = FM_HOME ] && continue
     got=$(probe_value "$seen" "$n")
     assert_equals unset "$got" "scout: $n leaked from the pane into the worker"
   done
+  assert_equals "$(cd "$HOME_DIR" && pwd -P)" "$(cd "$(probe_value "$seen" FM_HOME)" && pwd -P)" \
+    "scout: FM_HOME must be the spawning home, set after the scrub"
   assert_equals "scout-open-a1" "$(probe_value "$seen" FM_TASK_ID)" \
     "scout: the task id the spawn exports must reach the worker"
   pass "scout pane drops leaked names"
