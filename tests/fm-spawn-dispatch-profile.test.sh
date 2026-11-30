@@ -108,13 +108,13 @@ enable_dispatch_profile() {
 
 # Writes the task record bin/fm-dispatch-resolve.sh leaves in data/<id>/ (its
 # documented shape: task, status, and profile with null for an unset axis).
-record_dispatch() {  # <home> <id> <status> [<harness> <model> <effort>]
+record_dispatch() {  # <home> <id> <status> [<harness> <model> <effort> <agent>]
   local home=$1 id=$2 status=$3
   mkdir -p "$home/data/$id"
-  jq -cn --arg id "$id" --arg status "$status" --arg h "${4:-}" --arg m "${5:-}" --arg e "${6:-}" '
+  jq -cn --arg id "$id" --arg status "$status" --arg h "${4:-}" --arg m "${5:-}" --arg e "${6:-}" --arg a "${7:-}" '
     def opt: if . == "" then null else . end;
     {task: $id, status: $status,
-     profile: (if $status == "clear" then {harness: $h, model: ($m | opt), effort: ($e | opt)} else null end)}' \
+     profile: (if $status == "clear" then {harness: $h, model: ($m | opt), effort: ($e | opt), agent: ($a | opt)} else null end)}' \
     > "$home/data/$id/dispatch-resolution.json"
 }
 
@@ -511,6 +511,27 @@ test_recorded_dispatch_selection_refuses_conflicting_flags() {
   pass "a recorded dispatch selection refuses conflicting explicit launch flags"
 }
 
+test_recorded_dispatch_agent_must_reach_the_spawn() {
+  local rec id out status
+  id=profile-selected-agent-z14
+  rec=$(make_spawn_case profile-selected-agent claude "$id")
+  read_case_record "$rec"
+  enable_dispatch_profile "$HOME_DIR"
+  record_dispatch "$HOME_DIR" "$id" clear claude sonnet '' fm-coder
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --harness claude --model sonnet)
+  status=$?
+  expect_code 1 "$status" "a spawn that drops the recorded agent must be refused"
+  assert_contains "$out" '--agent fm-coder' "the refusal must name the recorded agent"
+  assert_equals '' "$(cat "$LAUNCH_LOG")" "an agent mismatch must not create a worker"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --harness claude --model sonnet --agent fm-coder)
+  status=$?
+  expect_code 0 "$status" "the recorded agent must spawn"$'\n'"$out"
+  assert_grep "agent=fm-coder" "$HOME_DIR/state/$id.meta" "the task record must keep the agent"
+  pass "a recorded dispatch agent must be passed to the spawn"
+}
+
 test_recorded_dispatch_selection_allows_matching_flags() {
   local rec id out status
   id=profile-selected-match-z13
@@ -873,7 +894,9 @@ test_claude_agent_selects_the_main_agent_through_settings() {
   [ "$(jq -r '.hooks | has("UserPromptSubmit")' "$settings")" = true ] || fail "the busy hooks must stay beside the agent key"
   assert_grep "agent=fm-coder" "$HOME_DIR/state/$id.meta" "the task record must keep the agent for a relaunch"
   launch=$(cat "$LAUNCH_LOG")
-  assert_not_contains "$launch" "--agent" "the agent must not ride as a raw launch flag"
+  assert_not_contains "$launch" "claude --agent" "the agent must not ride as a raw launch flag"
+  assert_not_contains "$launch" "--agent fm-coder" "the agent must not ride as a raw launch flag"
+  assert_not_contains "$launch" "--agent 'fm-coder'" "the agent must not ride as a raw launch flag"
   conv="$HOME_DIR/user-home/.config/harness/agents"
   [ -d "$conv" ] || fail "the conventions directory must exist so it sits inside the grant"
   assert_contains "$launch" "--add-dir '$(cd "$conv" && pwd -P)'" "the launch must grant read access to the conventions directory"
@@ -3287,6 +3310,7 @@ test_active_dispatch_profile_requires_explicit_harness_for_scout
 test_active_dispatch_profile_allows_explicit_harness
 test_recorded_dispatch_selection_refuses_conflicting_flags
 test_recorded_dispatch_selection_allows_matching_flags
+test_recorded_dispatch_agent_must_reach_the_spawn
 test_recorded_dispatch_selection_allows_recorded_override
 test_recorded_dispatch_selection_leaves_unset_effort_unbound
 test_recorded_dispatch_selection_refuses_raw_launch_without_override

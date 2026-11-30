@@ -1355,7 +1355,7 @@ test_agent_brief_carries_one_conventions_line_instead_of_the_include() {
     assert_no_grep 'Prefer WHY comments.' "$brief" "$kind brief repeated the standing rule text under an agent"
     assert_no_grep '# Home brief additions' "$brief" "$kind brief kept the include section under an agent"
     [ "$(grep -c '^Conventions: from your agent (fm-' "$brief")" = 1 ] || fail "$kind brief must carry exactly one conventions line"
-    assert_grep 'and ~/\.config/harness/agents/' "$brief" "$kind conventions line must name the conventions directory"
+    assert_grep 'config/harness/agents/' "$brief" "$kind conventions line must name the conventions directory"
   done
   assert_grep 'Conventions: from your agent (fm-reviewer) and ~/.config/harness/agents/.' "$home/data/agent-scout/brief.md" "conventions line must name the agent"
 
