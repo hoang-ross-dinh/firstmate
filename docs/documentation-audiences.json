@@ -1012,6 +1012,22 @@
     {
       "path": "openspec/specs/recap-board-text-filter/spec.md",
       "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-30-board-row-height-cap/design.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-30-board-row-height-cap/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-30-board-row-height-cap/specs/recap-board-views/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-30-board-row-height-cap/tasks.md",
+      "audience": "maintainer-architecture"
     }
   ]
 }
