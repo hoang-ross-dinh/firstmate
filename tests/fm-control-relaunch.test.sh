@@ -993,6 +993,31 @@ test_prefixed_recorded_harness_requires_explicit_replacement() {
   pass "fm-control relaunch: a prefixed command requires an explicit replacement harness"
 }
 
+test_relaunch_keeps_the_recorded_main_agent() {
+  local dir out rc
+  dir=$(new_case keepagent rl7)
+  add_ship_task "$dir" rl7 claude
+  echo "agent=fm-coder" >> "$dir/home/state/rl7.meta"
+  out=$(run_control "$dir" rl7 relaunch --note "same agent"); rc=$?
+  expect_code 0 "$rc" "a same-harness relaunch of an agent worker should succeed"$'\n'"$out"
+  [ "$(meta_field "$dir" rl7 agent)" = fm-coder ] || fail "the record should keep the main agent across a relaunch"
+  assert_grep '"agent":"fm-coder"' "$dir/wt/.claude/settings.local.json" \
+    "the replacement worker's settings should name the same agent"
+  pass "fm-control relaunch: the replacement runs under the same main agent"
+}
+
+test_relaunch_onto_another_harness_drops_the_main_agent() {
+  local dir out rc
+  dir=$(new_case dropagent rl8)
+  add_ship_task "$dir" rl8 claude
+  echo "agent=fm-coder" >> "$dir/home/state/rl8.meta"
+  printf 'codex' > "$dir/fake/becomes"
+  out=$(run_control "$dir" rl8 relaunch --harness codex --note "switching runtime"); rc=$?
+  expect_code 0 "$rc" "a harness switch off an agent worker should succeed"$'\n'"$out"
+  [ -z "$(meta_field "$dir" rl8 agent)" ] || fail "only claude runs a main agent, so a switch must drop the record"
+  pass "fm-control relaunch: a switch to a harness that cannot run an agent drops it"
+}
+
 test_same_harness_relaunch_keeps_the_profile_axes() {
   local dir out rc
   dir=$(new_case keepprofile rl6)
@@ -3362,6 +3387,8 @@ test_harness_switch_does_not_carry_the_old_profile_axes
 test_harness_switch_resolves_a_prefixed_recorded_harness
 test_prefixed_recorded_harness_requires_explicit_replacement
 test_same_harness_relaunch_keeps_the_profile_axes
+test_relaunch_keeps_the_recorded_main_agent
+test_relaunch_onto_another_harness_drops_the_main_agent
 test_native_ultra_relaunch_preserves_profile_and_rejects_before_stop
 test_signed_out_worker_account_pin_refuses_before_stop
 test_worker_account_pin_follows_the_relaunch

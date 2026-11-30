@@ -1336,6 +1336,43 @@ test_worker_role_scope() {
   pass "fm-brief: scaffolds leave the worker role scope to the launch boundary and keep the secondmate contract"
 }
 
+# --agent swaps the home's standing rule text for the one conventions line,
+# because the agent carries those rules. Without it nothing changes.
+test_agent_brief_carries_one_conventions_line_instead_of_the_include() {
+  local home config brief kind out rc
+  home="$TMP_ROOT/agent-home"
+  config="$home/config"
+  mkdir -p "$config"
+  printf '%s\n' 'Prefer WHY comments.' > "$config/brief-include.md"
+
+  for kind in ship scout; do
+    if [ "$kind" = scout ]; then
+      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "agent-$kind" some-proj --scout --agent fm-reviewer >/dev/null || fail "scout scaffold failed with --agent"
+    else
+      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "agent-$kind" some-proj --mode no-mistakes --agent fm-coder >/dev/null || fail "ship scaffold failed with --agent"
+    fi
+    brief="$home/data/agent-$kind/brief.md"
+    assert_no_grep 'Prefer WHY comments.' "$brief" "$kind brief repeated the standing rule text under an agent"
+    assert_no_grep '# Home brief additions' "$brief" "$kind brief kept the include section under an agent"
+    [ "$(grep -c '^Conventions: from your agent (fm-' "$brief")" = 1 ] || fail "$kind brief must carry exactly one conventions line"
+    assert_grep 'and ~/\.config/harness/agents/' "$brief" "$kind conventions line must name the conventions directory"
+  done
+  assert_grep 'Conventions: from your agent (fm-reviewer) and ~/.config/harness/agents/.' "$home/data/agent-scout/brief.md" "conventions line must name the agent"
+
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" agent-none some-proj --mode no-mistakes >/dev/null || fail "ship scaffold failed without --agent"
+  assert_grep 'Prefer WHY comments.' "$home/data/agent-none/brief.md" "a brief without an agent must keep the standing rule text"
+  assert_no_grep '^Conventions: from your agent' "$home/data/agent-none/brief.md" "a brief without an agent must not carry the conventions line"
+
+  out=$(FM_HOME="$home" FM_SECONDMATE_CHARTER='Supervise.' "$ROOT/bin/fm-brief.sh" agent-mate --secondmate --no-projects --agent fm-coder 2>&1); rc=$?
+  expect_code 1 "$rc" "a secondmate charter must refuse --agent"
+  assert_contains "$out" "never runs a main agent" "secondmate refusal did not explain itself"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" agent-bad some-proj --scout --agent 'a b' 2>&1); rc=$?
+  expect_code 1 "$rc" "a malformed agent name must refuse"
+  assert_contains "$out" "plain agent name" "malformed name refusal did not explain itself"
+  assert_absent "$home/data/agent-bad" "a refused agent scaffold left a partial brief behind"
+  pass "fm-brief.sh: --agent replaces the standing rule text with one conventions line"
+}
+
 # A home can carry standing worker instructions in its gitignored
 # config/brief-include.md. The include must land last on ship and scout
 # scaffolds, stay out of charters, change nothing when absent or blank, and stop
@@ -1725,6 +1762,7 @@ test_workers_wait_without_spending_turns
 test_wait_no_turns_absent_keeps_the_previous_brief
 test_inbox_guidance_explains_marked_body_terminator
 test_home_brief_include_is_appended_last
+test_agent_brief_carries_one_conventions_line_instead_of_the_include
 test_base_branch_is_rendered_and_bounded
 test_ship_branch_prefix_defaults_to_legacy_fm
 test_ship_branch_prefix_override_is_consistent_across_modes

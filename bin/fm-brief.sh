@@ -153,6 +153,14 @@
 # regular file, or text carrying its own "Delivery contract: mode=" line (which
 # a later scout promotion could not outrank), stops the scaffold before
 # anything is written. Secondmate charters never take it.
+# --agent <name> marks a ship or scout brief for a worker that runs a Claude
+# Code main agent (bin/fm-spawn.sh --agent, docs/configuration.md "Crew
+# dispatch profiles"). The agent carries the standing coder or reviewer
+# conventions, so the scaffold drops config/brief-include.md and writes one
+# `# Conventions` line pointing at the agent and ~/.config/harness/agents/
+# instead. Without --agent the include is appended exactly as before. Refused
+# on --secondmate, which never runs a main agent. fm_agent_name_valid owns the
+# accepted names.
 # Refuses to overwrite an existing brief.
 set -eu
 
@@ -178,6 +186,8 @@ esac
 . "$SCRIPT_DIR/fm-dod-lib.sh"
 # shellcheck source=bin/fm-role-lib.sh
 . "$SCRIPT_DIR/fm-role-lib.sh"
+# shellcheck source=bin/fm-agent-lib.sh
+. "$SCRIPT_DIR/fm-agent-lib.sh"
 PAUSED_VERB=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
 IFS= read -r -d '' CREWMATE_PAUSE_INSTRUCTIONS <<EOF || true
    Use \`$PAUSED_VERB: {why}\` - distinct from \`blocked:\` - when deliberately waiting for work or an external condition expected to clear on its own, including your own validation round.
@@ -235,6 +245,8 @@ UPSTREAM_CONSENT=
 UPSTREAM_CONSENT_SET=0
 PROJECT_DIR=
 PROJECT_DIR_SET=0
+AGENT=
+AGENT_SET=0
 POS=()
 want_value=
 for a in "$@"; do
@@ -251,6 +263,7 @@ for a in "$@"; do
       pr) PR_TEXT=$a; PR_TEXT_SET=1 ;;
       upstream-consent) UPSTREAM_CONSENT=$a; UPSTREAM_CONSENT_SET=1 ;;
       project) PROJECT_DIR=$a; PROJECT_DIR_SET=1 ;;
+      agent) AGENT=$a; AGENT_SET=1 ;;
       *) echo "error: internal parser state for --$want_value" >&2; exit 1 ;;
     esac
     want_value=
@@ -277,6 +290,8 @@ for a in "$@"; do
     --upstream-consent=*) UPSTREAM_CONSENT=${a#--upstream-consent=}; UPSTREAM_CONSENT_SET=1 ;;
     --project) want_value="project" ;;
     --project=*) PROJECT_DIR=${a#--project=}; PROJECT_DIR_SET=1 ;;
+    --agent) want_value="agent" ;;
+    --agent=*) AGENT=${a#--agent=}; AGENT_SET=1 ;;
     # yolo never reaches the worker: it is firstmate's merge authority, not a
     # brief input. Refuse it loudly so it is never silently dropped here and then
     # believed to have been recorded.
@@ -364,6 +379,16 @@ if [ "$KIND" != ship ]; then
     exit 1
   }
 fi
+if [ "$AGENT_SET" -eq 1 ]; then
+  [ "$KIND" != secondmate ] || {
+    echo "error: --agent applies only to ship and scout briefs; a secondmate never runs a main agent" >&2
+    exit 1
+  }
+  fm_agent_name_valid "$AGENT" || {
+    echo "error: --agent must be a plain agent name of letters, digits, dot, underscore, or dash (got '$AGENT')" >&2
+    exit 1
+  }
+fi
 if [ "$UPSTREAM_CONSENT_SET" -eq 1 ]; then
   [ -n "$UPSTREAM_CONSENT" ] || {
     echo "error: --upstream-consent requires a non-empty <host>/<owner>/<repo> value" >&2
@@ -430,6 +455,10 @@ fi
 
 # Append the include as the last section of a ship or scout scaffold.
 append_brief_include() {
+  if [ "$AGENT_SET" -eq 1 ]; then
+    printf '\n%s\n%s\n' '# Conventions' "Conventions: from your agent ($AGENT) and ~/.config/harness/agents/." >> "$BRIEF"
+    return 0
+  fi
   [ -n "$BRIEF_INCLUDE_BODY" ] || return 0
   printf '\n%s\n%s\n%s\n' \
     '# Home brief additions' \

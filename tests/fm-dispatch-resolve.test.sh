@@ -1225,6 +1225,32 @@ assert_contains "$out" '  status: clear' "no list resolves exactly as before"
 assert_contains "$(jq -r .state.task.brief "$LOG/body")" 'Acme-Ledger' "no list sends the task text as before"
 pass "never-send list withholds the request on a match or a bad list, and never prints the value"
 
+# --- optional main agent: carried on the profile line, claude only -------------
+AGENT_RULES="$TMP_ROOT/agent-rules.json"
+jq '.rules[3].use = {"harness":"claude","model":"sonnet","agent":"fm-coder"}' "$BASE_RULES" > "$AGENT_RULES"
+cp "$AGENT_RULES" "$RULES"
+reset_log
+write_response "$RESPONSE" rule_4 0.9
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
+expect_code 0 "$code" "a claude profile naming an agent resolves"
+assert_contains "$out" "  profile: --harness 'claude' --model 'sonnet' --agent 'fm-coder'" "the chosen profile carries its agent"
+cp "$BASE_RULES" "$RULES"
+reset_log
+write_response "$RESPONSE" rule_4 0.9
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
+assert_not_contains "$out" '--agent' "a profile with no agent emits no --agent"
+for bad in '{"harness":"cursor","model":"cursor-grok-4.6-medium","agent":"fm-coder"}' '{"harness":"claude","model":"sonnet","agent":"a b"}' '{"harness":"claude","model":"sonnet","agent":""}' '{"harness":"claude","model":"sonnet","agent":7}'; do
+  jq --argjson use "$bad" '.rules[3].use = $use' "$BASE_RULES" > "$RULES"
+  reset_log
+  TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
+  expect_code 2 "$code" "an invalid agent profile is a configuration error: $bad"
+  assert_contains "$err" 'agent must be a plain name' "agent error is actionable: $bad"
+  assert_absent "$LOG/argv" "an invalid agent never reaches the rule matcher: $bad"
+done
+cp "$BASE_RULES" "$RULES"
+reset_log
+pass "dispatch agent: carried on the profile line for claude, refused elsewhere"
+
 # --- rules are snapshotted and line output is injection-safe -------------------
 MUTATED_RULES="$TMP_ROOT/mutated-rules.json"
 jq '.rules[3].use = {"harness":"claude","model":"opus"}' "$BASE_RULES" > "$MUTATED_RULES"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--autocompact-window <tokens>] [--account <entry>] [--backend <name>] [--herdr-resume-lock-wait]
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--agent <name>] [--dispatch-override <reason>] [--hermes-profile <name>] [--autocompact-window <tokens>] [--account <entry>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--autocompact-window <tokens>] [--account <entry>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #   --mode and --yolo are this task's delivery contract, REQUIRED for every ship
@@ -111,6 +111,14 @@
 #   overlay; an existing managed scope is refused. The profile's own gateway
 #   may run only while idle; a mid-turn, ambiguous or unreadable gateway is
 #   refused without changing it. No profile config or SOUL is edited.
+#   --agent <name> runs that Claude Code main agent as a ship or scout worker's
+#   main thread (the dispatch profile's optional `agent`, passed on the resolver's
+#   profile line). It is written as the "agent" key of the worker's firstmate-written
+#   .claude/settings.local.json, never as a raw launch command, so busy-state
+#   wiring and relaunch keep working. It is recorded as agent= in the task record,
+#   which --relaunch reads to keep the replacement on the same agent. The launch
+#   also grants read access to ~/.config/harness/agents/ with an --add-dir. Refused
+#   on --secondmate, on a raw launch command, and on any harness but claude.
 #   --model <name> and --effort <low|medium|high|xhigh|max|ultra> are concrete profile
 #   axes chosen by firstmate at intake. They are only threaded into harnesses whose
 #   installed CLIs were verified to support that axis; unsupported axes are omitted
@@ -1061,6 +1069,8 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-project-capacity-lib.sh"
 # shellcheck source=bin/fm-worker-account-lib.sh
 . "$SCRIPT_DIR/fm-worker-account-lib.sh"
+# shellcheck source=bin/fm-agent-lib.sh
+. "$SCRIPT_DIR/fm-agent-lib.sh"
 # shellcheck source=bin/fm-omp-profile-lib.sh
 . "$SCRIPT_DIR/fm-omp-profile-lib.sh"
 # Fail closed before any fleet mutation: a no-mistakes gate agent must never spawn
@@ -1075,6 +1085,7 @@ HARNESS_ARG=
 MODEL=
 EFFORT=
 DISPATCH_OVERRIDE=
+AGENT=
 BACKEND_ARG=
 MODE=
 YOLO=
@@ -1088,6 +1099,7 @@ HERMES_PROFILE_SET=0
 AUTOCOMPACT_ARG=
 AUTOCOMPACT_SET=0
 AUTOCOMPACT_RECORD=
+AGENT_SET=0
 BACKEND_SET=0
 MODE_SET=0
 YOLO_SET=0
@@ -1134,6 +1146,10 @@ for a in "$@"; do
     autocompact-window)
       AUTOCOMPACT_ARG=$a
       AUTOCOMPACT_SET=1
+      ;;
+    agent)
+      AGENT=$a
+      AGENT_SET=1
       ;;
     backend)
       BACKEND_ARG=$a
@@ -1209,6 +1225,11 @@ for a in "$@"; do
   --autocompact-window=*)
     AUTOCOMPACT_ARG=${a#--autocompact-window=}
     AUTOCOMPACT_SET=1
+    ;;
+  --agent) want_value=agent ;;
+  --agent=*)
+    AGENT=${a#--agent=}
+    AGENT_SET=1
     ;;
   --backend) want_value=backend ;;
   --backend=*)
@@ -1287,6 +1308,16 @@ if [ "$AUTOCOMPACT_SET" -eq 1 ]; then
     exit 1
   fi
   AUTOCOMPACT_ARG=$((10#$AUTOCOMPACT_ARG))
+fi
+if [ "$AGENT_SET" -eq 1 ]; then
+  fm_agent_name_valid "$AGENT" || {
+    echo "error: --agent must be a plain agent name of letters, digits, dot, underscore, or dash (got '$AGENT')" >&2
+    exit 1
+  }
+  [ "$KIND" != secondmate ] || {
+    echo "error: --agent applies only to ship and scout spawns; a secondmate never runs a main agent" >&2
+    exit 1
+  }
 fi
 [ "$BACKEND_SET" -eq 0 ] || [ -n "$BACKEND_ARG" ] || {
   echo "error: --backend requires a non-empty value" >&2
@@ -1374,6 +1405,10 @@ if [ "$RELAUNCH" -eq 1 ]; then
   }
   [ "$AUTOCOMPACT_SET" -eq 0 ] || {
     echo "error: --relaunch reuses the task's recorded auto-compact window; --autocompact-window cannot override it" >&2
+    exit 1
+  }
+  [ "$AGENT_SET" -eq 0 ] || {
+    echo "error: --relaunch reuses the task's recorded agent; --agent cannot override it" >&2
     exit 1
   }
 else
@@ -2275,6 +2310,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ -z "$DISPATCH_OVERRIDE" ] || shared_args+=(--dispatch-override "$DISPATCH_OVERRIDE")
   [ "$HERMES_PROFILE_SET" -eq 0 ] || shared_args+=(--hermes-profile "$HERMES_PROFILE")
   [ "$AUTOCOMPACT_SET" -eq 0 ] || shared_args+=(--autocompact-window "$AUTOCOMPACT_ARG")
+  [ -z "$AGENT" ] || shared_args+=(--agent "$AGENT")
   [ -z "$BACKEND_ARG" ] || shared_args+=(--backend "$BACKEND_ARG")
   # One delivery contract applies to every pair in a batch, exactly like the shared
   # harness. Each pair still re-validates it against its own brief, so a batch
@@ -2676,6 +2712,9 @@ if [ "$RELAUNCH" -eq 1 ]; then
   MODE=$(fm_meta_get "$RELAUNCH_META" mode)
   YOLO=$(fm_meta_get "$RELAUNCH_META" yolo)
   UPSTREAM_CONSENT=$(fm_meta_get "$RELAUNCH_META" upstream_consent)
+  # The replacement keeps the recorded main agent; an explicit relaunch onto a
+  # harness other than claude drops it, since only claude runs one.
+  AGENT=$(fm_meta_get "$RELAUNCH_META" agent)
   if [ "$KIND" = ship ]; then
     BRANCH=$(fm_meta_get "$RELAUNCH_META" branch)
     [ -n "$BRANCH" ] || BRANCH="fm/$ID"
@@ -3378,8 +3417,8 @@ if [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ] && [ -f "$CONFIG/crew-disp
   dispatch_fields=$(jq -r --arg id "$ID" '
     select(.task == $id and (.status | IN("clear", "ambiguous", "escalate", "error", "off"))
       and (if .status == "clear" then (.profile.harness | type) == "string" and .profile.harness != "" else true end))
-    | .status, (.profile.harness // ""), (.profile.model // ""), (.profile.effort // "")' "$DISPATCH_RECORD" 2>/dev/null) || dispatch_fields=
-  { read -r dispatch_status; read -r selected_harness; read -r selected_model; read -r selected_effort; } <<<"$dispatch_fields" || true
+    | .status, (.profile.harness // ""), (.profile.model // ""), (.profile.effort // ""), (.profile.agent // "")' "$DISPATCH_RECORD" 2>/dev/null) || dispatch_fields=
+  { read -r dispatch_status; read -r selected_harness; read -r selected_model; read -r selected_effort; read -r selected_agent; } <<<"$dispatch_fields" || true
   if [ -z "$dispatch_status" ]; then
     echo "error: malformed dispatch resolution $DISPATCH_RECORD for task $ID; rerun bin/fm-dispatch-resolve.sh $DATA/$ID/brief.md --project <name>" >&2
     exit 1
@@ -3387,8 +3426,9 @@ if [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ] && [ -f "$CONFIG/crew-disp
   if [ "$dispatch_status" = clear ] && [ -z "$DISPATCH_OVERRIDE" ] \
     && { [ "$RAW_LAUNCH" -eq 1 ] || [ "$HARNESS" != "$selected_harness" ] \
       || { [ -n "$selected_model" ] && [ "${MODEL:-}" != "$selected_model" ]; } \
-      || { [ -n "$selected_effort" ] && [ "${EFFORT:-}" != "$selected_effort" ]; }; }; then
-    echo "error: launch flags do not match the clear dispatch selection --harness $selected_harness${selected_model:+ --model $selected_model}${selected_effort:+ --effort $selected_effort} recorded in $DISPATCH_RECORD; pass those flags with no raw launch command, or record this task's override with --dispatch-override <reason>" >&2
+      || { [ -n "$selected_effort" ] && [ "${EFFORT:-}" != "$selected_effort" ]; } \
+      || { [ -n "$selected_agent" ] && [ "${AGENT:-}" != "$selected_agent" ]; }; }; then
+    echo "error: launch flags do not match the clear dispatch selection --harness $selected_harness${selected_model:+ --model $selected_model}${selected_effort:+ --effort $selected_effort}${selected_agent:+ --agent $selected_agent} recorded in $DISPATCH_RECORD; pass those flags with no raw launch command, or record this task's override with --dispatch-override <reason>" >&2
     exit 1
   fi
 fi
@@ -3615,6 +3655,14 @@ if [ "$KIND" = secondmate ] && [ -z "$ARG3" ]; then
   fi
 fi
 fm_backend_validate_harness "$BACKEND" "$HARNESS" || exit 1
+# A main agent is a Claude Code feature, selected through the settings key the
+# claude wiring writes, so a raw launch command or another harness cannot carry it.
+if [ "$RELAUNCH" -eq 1 ] && [ "$HARNESS" != claude ]; then
+  AGENT=
+elif [ -n "$AGENT" ] && { [ "$HARNESS" != claude ] || [ "$RAW_LAUNCH" != 0 ]; }; then
+  echo "error: --agent applies only to the canonical claude harness, not '$HARNESS'" >&2
+  exit 1
+fi
 # Ultra is an explicit native capability, never a Pi thinking-level alias.
 # Validate the fully resolved profile before worktree or endpoint provisioning.
 if [ "$EFFORT" = ultra ]; then
@@ -4144,8 +4192,8 @@ rovo_config_override_flag() {
 # directory that does not exist at launch would leave the channel created
 # later outside the grant. The grant never covers the whole state/ (watcher
 # internals live there) or anything wider.
-claude_add_dirs_flag() {  # <kind> <state-dir> <data-dir> <code-root> <task-id>
-  local kind=$1 state_dir=$2 data_dir=$3 code_root=$4 id=$5
+claude_add_dirs_flag() {  # <kind> <state-dir> <data-dir> <code-root> <task-id> [<agent>]
+  local kind=$1 state_dir=$2 data_dir=$3 code_root=$4 id=$5 agent=${6:-}
   local state_real data_real root_real out='' d
   local dirs=()
   state_real=$(cd "$state_dir" && pwd -P) || return 1
@@ -4160,6 +4208,13 @@ claude_add_dirs_flag() {  # <kind> <state-dir> <data-dir> <code-root> <task-id>
     [ -d "$root_real/.agents/skills" ] || return 1
     mkdir -p "$state_real/operational-inbox" "$state_real/$id.inbox/handled" "$data_real/$id" || return 1
     dirs=("$state_real/operational-inbox" "$state_real/$id.inbox" "$data_real/$id" "$root_real/.agents/skills")
+    # A main-agent worker reads the captain's private conventions there. The
+    # directory is made if absent so a later-created tree still sits inside the
+    # grant; an empty one is only a gap the agent reports.
+    if [ -n "$agent" ]; then
+      mkdir -p "$HOME/.config/harness/agents" || return 1
+      dirs+=("$(cd "$HOME/.config/harness/agents" && pwd -P)")
+    fi
     ;;
   esac
   for d in "${dirs[@]}"; do
@@ -4551,6 +4606,16 @@ delivery_rigor_rank() { # <mode> -> 3 (most rigor) .. 1 (least); 0 = not a task 
 # line, with " forge=<forge>" appended on a bound forge. A spawn that disagrees
 # would launch a worker whose instructions and whose recorded task delivery
 # differ, which is the exact drift this contract prevents.
+# The same agreement holds for a main agent: a brief scaffolded with --agent
+# omits the standing rules because the agent carries them, so a spawn that
+# launches a different agent, or none, would leave the worker without them.
+if [ "$KIND" != secondmate ]; then
+  BRIEF_AGENT=$(sed -n 's/^Conventions: from your agent (\([^)]*\)) and .*$/\1/p' "$BRIEF" | head -n 1)
+  if [ -n "$BRIEF_AGENT" ] && [ "$BRIEF_AGENT" != "$AGENT" ]; then
+    echo "error: agent mismatch for $ID: the brief takes its conventions from agent $BRIEF_AGENT but this spawn runs ${AGENT:-no agent}; pass --agent $BRIEF_AGENT or re-scaffold the brief without --agent so the worker has its standing rules" >&2
+    exit 1
+  fi
+fi
 if [ "$KIND" = ship ]; then
   PROJ_NAME=$(basename "$PROJ_ABS")
   # The parser's own refusal reaches the operator here rather than being
@@ -6732,7 +6797,9 @@ BUSY_GEN=
       printf '{%s%s}\n' "$session_keys" "$hooks_json" >"$STATE_REAL/$ID.claude-settings.json"
     else
       mkdir -p "$WT/.claude"
-      printf '{%s}\n' "$hooks_json" >"$WT/.claude/settings.local.json"
+      agent_key=
+      [ -z "$AGENT" ] || agent_key="\"agent\":\"$AGENT\","
+      printf '{%s%s}\n' "$agent_key" "$hooks_json" >"$WT/.claude/settings.local.json"
       exclude_path '.claude/settings.local.json'
     fi
     ;;
@@ -7512,7 +7579,7 @@ SPAWN_META_PATH=$SPAWN_META_TMP
 preserve_relaunch_meta() {
   awk -F= '
     BEGIN {
-      split("window endpoint_task_id worktree project harness hermes_profile hermes_home kind mode yolo branch tasktmp base_branch upstream_consent forge backup_remote backup_prefix model effort opencode_version account account_provider omp_profile autocompact_window claude_session busy_gen spawn_gen approval_mode traceparent backend herdr_session herdr_workspace_id herdr_tab_id herdr_pane_id zellij_session zellij_tab_id zellij_pane_id orca_worktree_id terminal cmux_workspace_id cmux_surface_id paseo_terminal_id paseo_workspace_id rex_server rex_session_id rex_window_id rex_block_id t3_thread_id t3_project_id tern_session_id tern_tab_id tern_block_id hc_session hc_terminal home projects control_relaunch_tx polytoken_session polytoken_port polytoken_credential", keys, " ")
+      split("window endpoint_task_id worktree project harness hermes_profile hermes_home kind mode yolo branch tasktmp base_branch upstream_consent agent forge backup_remote backup_prefix model effort opencode_version account account_provider omp_profile autocompact_window claude_session busy_gen spawn_gen approval_mode traceparent backend herdr_session herdr_workspace_id herdr_tab_id herdr_pane_id zellij_session zellij_tab_id zellij_pane_id orca_worktree_id terminal cmux_workspace_id cmux_surface_id paseo_terminal_id paseo_workspace_id rex_server rex_session_id rex_window_id rex_block_id t3_thread_id t3_project_id tern_session_id tern_tab_id tern_block_id hc_session hc_terminal home projects control_relaunch_tx polytoken_session polytoken_port polytoken_credential", keys, " ")
       for (i in keys) owned[keys[i]] = 1
     }
     !($1 in owned)
@@ -7537,6 +7604,8 @@ preserve_relaunch_meta() {
   echo "tasktmp=$TASK_TMP"
   [ -z "$BASE_BRANCH" ] || echo "base_branch=$BASE_BRANCH"
   [ -z "$UPSTREAM_CONSENT" ] || echo "upstream_consent=$UPSTREAM_CONSENT"
+  # The Claude main agent, only when one applies; --relaunch reads it back.
+  [ -z "$AGENT" ] || echo "agent=$AGENT"
   # Read by bin/fm-dod-lib.sh's ready-report gate; absent on every other forge.
   [ "$EXTERNAL_REVIEW" = 0 ] || echo "forge=external"
   [ -z "$EXTERNAL_BACKUP_REMOTE" ] || echo "backup_remote=$EXTERNAL_BACKUP_REMOTE"
@@ -7867,7 +7936,7 @@ case "$LAUNCH" in
 esac
 case "$LAUNCH" in
 *__CLAUDEADDDIRS__*)
-  CLAUDE_ADD_DIRS=$(claude_add_dirs_flag "$KIND" "$STATE" "$DATA" "$FM_ROOT" "$ID") || {
+  CLAUDE_ADD_DIRS=$(claude_add_dirs_flag "$KIND" "$STATE" "$DATA" "$FM_ROOT" "$ID" "$AGENT") || {
     echo "error: could not resolve the task-channel directories for $ID's claude --add-dir grant" >&2
     exit 1
   }

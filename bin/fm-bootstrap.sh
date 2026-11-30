@@ -1242,6 +1242,16 @@ crew_dispatch_validate() {
       | map(select(. as $p | effort_ok($p.h; $p.m; $p.e) | not))
       | map("\(.h):\(.e)")
       | unique;
+    # An optional main agent is a plain name and only the claude harness runs
+    # one (bin/fm-dispatch-resolve.sh enforces the same rule at intake).
+    def bad_agents:
+      configured_profiles
+      | map(select(has("agent")))
+      | map(select(((.agent | type) != "string")
+          or ((.agent | test("^[A-Za-z0-9][A-Za-z0-9._-]*$")) | not)
+          or (.harness != "claude")))
+      | map("\(.harness):\(.agent)")
+      | unique;
     if type != "object" then "top-level value must be an object"
     elif has("preferred_provider") and (provider_id(.preferred_provider) | not) then "preferred_provider must be a lowercase provider ID (for example codex)"
     elif has("rules") and (.rules | type) != "array" then "rules must be an array"
@@ -1282,6 +1292,7 @@ crew_dispatch_validate() {
         | unique) as $bad_harnesses
       | if ($bad_harnesses | length) > 0 then "unverified harness: " + ($bad_harnesses | join(", "))
         elif (bad_efforts | length) > 0 then "invalid effort: " + (bad_efforts | join(", "))
+        elif (bad_agents | length) > 0 then "invalid agent (a plain name on the claude harness only): " + (bad_agents | join(", "))
         else empty
         end
     end

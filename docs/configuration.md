@@ -2005,6 +2005,7 @@ This keeps private brief content out of tracked files.
 When the file exists, `bin/fm-brief.sh` appends its text verbatim as the scaffold's last section, `# Home brief additions`, which defers to every other section of the brief, including the ship contract a later scout promotion appends below it.
 
 An absent or blank file changes nothing, while a present path that is not a readable regular file, or text carrying its own `Delivery contract: mode=` line, stops the scaffold before anything is written.
+A brief scaffolded with `--agent <name>` takes no include: the agent carries the standing rules, so the brief holds one `# Conventions` line naming the agent and `~/.config/harness/agents/` instead.
 The text is static and never executed or expanded; secondmate charters never take it, and the file is local to each home rather than part of secondmate inherited configuration.
 
 `bin/fm-brief.sh`'s header owns the placement rule and its safety argument.
@@ -2175,7 +2176,7 @@ Firstmate cannot see which part of a worker's life uses the resource, so the num
 
 `config/crew-dispatch.json` is an optional local, gitignored file containing natural-language rules that firstmate reads before dispatching a crewmate or scout.
 Firstmate chooses the best matching rule with judgment; shell scripts do not match the natural-language rules.
-Firstmate resolves the rule's profile object or array under `AGENTS.md` section 4 and `quota-array-dispatch`, then passes only concrete `--harness`, `--model`, and `--effort` flags to `fm-spawn.sh`.
+Firstmate resolves the rule's profile object or array under `AGENTS.md` section 4 and `quota-array-dispatch`, then passes only concrete `--harness`, `--model`, `--effort`, and (when the profile names one) `--agent` flags to `fm-spawn.sh`.
 
 **Spawn requirements**
 
@@ -2199,7 +2200,7 @@ This section is the single owner of the canonical schema and its per-field seman
       "min_confidence": 0.85,
       "floor": { "scope": "<quota-axi scope>", "min_percent": 20, "provider": "<quota-axi provider>" },
       "use": [
-        { "harness": "<adapter>", "model": "<optional model>", "effort": "<low|medium|high|xhigh|max|ultra, optional>", "provider": "<optional quota-axi provider>", "quota_scope": "<optional quota-axi scope>", "floor": { "scope": "<quota-axi scope>", "min_percent": 50 } }
+        { "harness": "<adapter>", "model": "<optional model>", "effort": "<low|medium|high|xhigh|max|ultra, optional>", "provider": "<optional quota-axi provider>", "agent": "<optional Claude Code main agent, claude only>", "quota_scope": "<optional quota-axi scope>", "floor": { "scope": "<quota-axi scope>", "min_percent": 50 } }
       ],
       "why": "<optional rationale that helps firstmate choose>"
     }
@@ -2219,6 +2220,7 @@ This section is the single owner of the canonical schema and its per-field seman
 | `use` and optional top-level `default` | Accept one profile object or a non-empty array of profile objects; the single-object form remains fully backward-compatible. |
 | Profile `harness` | Required in every profile. |
 | Profile `model` and `effort`; rule `why` | Optional. |
+| Profile `agent` | Optional; see "Main agent" below. |
 | Top-level `preferred_provider` | Optional provider-family preference, applied after eligibility checks under `quota-array-dispatch`. |
 | Top-level `shared_quota` | Optional; see "Shared-quota opt-out" below. |
 
@@ -2230,6 +2232,20 @@ Both bootstrap and the enabled resolver reject malformed values, including null,
 Bootstrap validates this field even without a resolver key because the agent-owned intake also honors it.
 An absent field preserves the existing routing behavior.
 The [profile-array procedure](../.agents/skills/quota-array-dispatch/SKILL.md#rank-by-spendpriority) owns family preference, uncertainty, and fallback after the existing gates.
+
+**Main agent**
+
+A profile may name an `agent`: a Claude Code custom agent that the worker runs as its main thread, for example one that carries the captain's coding or review conventions.
+The value is a plain name of letters, digits, dot, underscore, and dash, and only the `claude` harness may name one, so the resolver and bootstrap both report any other use as a configuration error.
+An absent field changes nothing: the worker keeps today's launch and today's full brief.
+The agent applies to ship and scout workers, never to a secondmate or the primary session.
+`bin/fm-dispatch-resolve.sh` prints the chosen profile's `--agent` on its `profile:` line, and `bin/fm-spawn.sh --agent` owns the launch mechanics.
+The spawn selects the agent with the `agent` key of the worker's firstmate-written Claude settings rather than a raw launch command, so busy-state wiring and relaunch keep working.
+It records `agent=` in the task record, so a relaunch on the same harness keeps the agent and a relaunch onto another harness drops it.
+It also grants the worker read access to `~/.config/harness/agents/`, the private directory where the agent finds its conventions, and creates that directory when it is absent.
+The agent file itself must be installed where Claude Code finds it; a missing agent stops the worker at start.
+A brief for such a worker is scaffolded with `bin/fm-brief.sh --agent <name>`, which replaces the [home brief include](#home-brief-include-configbrief-includemd) with one conventions line.
+`bin/fm-spawn.sh` refuses a spawn whose agent differs from the one its brief names.
 
 **Shared-quota opt-out**
 

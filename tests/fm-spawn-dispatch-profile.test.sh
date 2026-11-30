@@ -859,6 +859,87 @@ test_chained_raw_launch_strips_ai_trailer_in_every_step() {
   pass "a chained raw launch commits through the AI-trailer strip in every step"
 }
 
+test_claude_agent_selects_the_main_agent_through_settings() {
+  local rec id out status launch settings conv
+  id=agent-claude-z1
+  rec=$(make_spawn_case agent-claude claude "$id")
+  read_case_record "$rec"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --agent fm-coder)
+  status=$?
+  expect_code 0 "$status" "claude spawn with --agent should succeed"$'\n'"$out"
+  settings="$WT_DIR/.claude/settings.local.json"
+  [ "$(jq -r '.agent' "$settings")" = fm-coder ] || fail "the worker settings must carry the agent key"
+  [ "$(jq -r '.hooks | has("UserPromptSubmit")' "$settings")" = true ] || fail "the busy hooks must stay beside the agent key"
+  assert_grep "agent=fm-coder" "$HOME_DIR/state/$id.meta" "the task record must keep the agent for a relaunch"
+  launch=$(cat "$LAUNCH_LOG")
+  assert_not_contains "$launch" "--agent" "the agent must not ride as a raw launch flag"
+  conv="$HOME_DIR/user-home/.config/harness/agents"
+  [ -d "$conv" ] || fail "the conventions directory must exist so it sits inside the grant"
+  assert_contains "$launch" "--add-dir '$(cd "$conv" && pwd -P)'" "the launch must grant read access to the conventions directory"
+  pass "claude --agent writes the settings key, records it, and grants the conventions directory"
+}
+
+test_claude_without_agent_gets_no_agent_key_or_conventions_grant() {
+  local rec id out status launch
+  id=agent-none-z2
+  rec=$(make_spawn_case agent-none claude "$id")
+  read_case_record "$rec"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR")
+  status=$?
+  expect_code 0 "$status" "claude spawn without --agent should succeed"$'\n'"$out"
+  [ "$(jq -r 'has("agent")' "$WT_DIR/.claude/settings.local.json")" = false ] || fail "no agent was named, so no agent key may be written"
+  assert_not_contains "$(cat "$HOME_DIR/state/$id.meta")" "agent=" "the record must stay byte-identical without an agent"
+  launch=$(cat "$LAUNCH_LOG")
+  assert_not_contains "$launch" ".config/harness/agents" "no agent means no conventions grant"
+  pass "a claude spawn without --agent is unchanged"
+}
+
+test_agent_refusals_launch_nothing() {
+  local rec id out status
+  id=agent-refuse-z3
+  rec=$(make_spawn_case agent-refuse codex "$id")
+  read_case_record "$rec"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --agent fm-coder)
+  status=$?
+  expect_code 1 "$status" "--agent on a non-claude harness must refuse"
+  assert_contains "$out" "only to the canonical claude harness" "the refusal must name the harness rule"
+  [ ! -s "$LAUNCH_LOG" ] || fail "a refused agent spawn must launch nothing"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --harness claude --agent 'bad name')
+  status=$?
+  expect_code 1 "$status" "an agent name with a space must refuse"
+  assert_contains "$out" "plain agent name" "the refusal must name the spelling rule"
+
+  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$CASE_DIR/home" --secondmate --agent fm-coder)
+  status=$?
+  expect_code 1 "$status" "--agent on a secondmate must refuse"
+  assert_contains "$out" "never runs a main agent" "the refusal must say a secondmate takes no agent"
+  [ ! -s "$LAUNCH_LOG" ] || fail "a refused agent spawn must launch nothing"
+  pass "--agent refuses on a non-claude harness, a malformed name, and a secondmate"
+}
+
+test_agent_brief_and_spawn_must_agree() {
+  local rec id out status
+  id=agent-brief-z4
+  rec=$(make_spawn_case agent-brief claude "$id")
+  read_case_record "$rec"
+  printf '%s\n' '# Conventions' 'Conventions: from your agent (fm-coder) and ~/.config/harness/agents/.' >> "$HOME_DIR/data/$id/brief.md"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR")
+  status=$?
+  expect_code 1 "$status" "an agent brief spawned without the agent must refuse"
+  assert_contains "$out" "agent mismatch" "the refusal must name the mismatch"
+  [ ! -s "$LAUNCH_LOG" ] || fail "a mismatched spawn must launch nothing"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --agent fm-coder)
+  status=$?
+  expect_code 0 "$status" "the matching agent must spawn"$'\n'"$out"
+  pass "a brief written for an agent only spawns under that agent"
+}
+
 test_claude_threads_model_and_effort() {
   local rec id out status launch
   id=profile-claude-z2
@@ -3290,5 +3371,9 @@ test_keep_ai_trailers_omits_attribution_settings_and_strip_hooks
 test_keep_ai_trailers_reaches_secondmate_crew_launches
 test_claude_secondmate_launch_carries_the_attribution_policy
 test_active_dispatch_profile_does_not_block_secondmate_launch
+test_claude_agent_selects_the_main_agent_through_settings
+test_claude_without_agent_gets_no_agent_key_or_conventions_grant
+test_agent_refusals_launch_nothing
+test_agent_brief_and_spawn_must_agree
 
 echo "# all fm-spawn-dispatch-profile tests passed"
