@@ -758,6 +758,162 @@ test_the_filters_narrow_the_iteration_view() {
   pass "the four filters narrow the iteration view"
 }
 
+# --- the text filter box ----------------------------------------------------
+
+# Four synthetic tasks over two iterations. Only task a carries a link, so a ticket code or link text
+# typed into the box can only match through the link chip.
+SEARCH_A_EXTRA='{"theme":"WX","summary":"Sync the gadget","problem":"The gadget drifts","links":[{"kind":"ticket","code":"ZED-6169","url":"https://example.invalid/browse/ZED-6169","text":"Rotate the gizmo"}]}'
+seed_search_log() {  # <home>
+  local home=$1
+  {
+    entry 1 '["a","b","c","d"]' "{
+      \"a\": $(rev a queued "Alpha widget" "$SEARCH_A_EXTRA"),
+      \"b\": $(rev b in_flight "Beta service" '{"theme":"WX","summary":"Retry queue"}'),
+      \"c\": $(rev c queued "Gamma report" '{"theme":"QD","summary":"Gadget audit","held":true,"hold_kind":"captain","waiting":true,"hold_reason":"pick one","reply_terms":["go"],"close":"release"}'),
+      \"d\": $(rev d in_flight "Delta cleanup" '{"theme":"QD","summary":"Unrelated"}')}"
+    entry 2 '["a","b","c","d"]' "{
+      \"a\": $(rev a in_flight "Alpha widget" "$(printf '%s' "$SEARCH_A_EXTRA" | jq -c '.summary = "Sync the gadget again"')")}"
+  } > "$(log_of "$home")"
+}
+
+shown_tasks() { jq -c '[.nodes[] | select(.attrs["data-task"] != null) | .attrs["data-task"]] | sort'; }
+filter_box() { jq -c '[.nodes[] | select(.cls == "rb-search__input")][0]'; }
+fill_filter() { printf '{"fill":{"name":"taskfilter","value":"%s"}}' "$1"; }  # <text>
+
+test_the_filter_box_matches_title_summary_problem_theme_and_every_link_field_ignoring_case() {
+  local home board out q expect
+  home=$(make_home search-fields)
+  seed_search_log "$home"
+  board=$(refresh_board "$home")
+  out=$(render "$board" '[]')
+  printf '%s' "$out" | filter_box | jq -e '.attrs["aria-label"] != null and .attrs["aria-label"] != ""' >/dev/null \
+    || fail "the filter box has no accessible label: $(printf '%s' "$out" | filter_box)"
+  [ "$(printf '%s' "$out" | shown_tasks)" = '["a","b","c","d"]' ] || fail "an empty box hid tasks"
+  while IFS='|' read -r q expect; do
+    out=$(render "$board" "[$(fill_filter "$q")]")
+    [ "$(printf '%s' "$out" | shown_tasks)" = "$expect" ] \
+      || fail "typing '$q' showed $(printf '%s' "$out" | shown_tasks), not $expect"
+  done <<'CASES'
+alpha|["a"]
+BETA SERV|["b"]
+zed-6169|["a"]
+ZED-6169|["a"]
+gizmo|["a"]
+drifts|["a"]
+qd|["c","d"]
+Retry|["b"]
+nomatch|[]
+CASES
+  out=$(render "$board" "[$(fill_filter nomatch)]")
+  printf '%s' "$out" | jq -e '[.nodes[] | select(.cls == "rb-empty") | .text] == ["No tasks match this text."]' >/dev/null \
+    || fail "a filter with no match did not say so"
+  pass "the filter box matches title, summary, problem, theme, link code and link text, ignoring case, with no Enter"
+}
+
+test_the_filter_box_needs_every_word_and_filters_only_inside_the_active_button() {
+  local home board out
+  home=$(make_home search-words)
+  seed_search_log "$home"
+  board=$(refresh_board "$home")
+  out=$(render "$board" "[$(fill_filter 'gadget audit')]")
+  [ "$(printf '%s' "$out" | shown_tasks)" = '["c"]' ] || fail "two words did not both have to match: $(printf '%s' "$out" | shown_tasks)"
+  out=$(render "$board" "[$(fill_filter 'zed-6169  Sync')]")
+  [ "$(printf '%s' "$out" | shown_tasks)" = '["a"]' ] || fail "words did not match across link and summary text"
+  out=$(render "$board" "[$(fill_filter 'gadget nomatch')]")
+  [ "$(printf '%s' "$out" | shown_tasks)" = '[]' ] || fail "a word with no match did not empty the list"
+  out=$(render "$board" "[$(fill_filter gadget)]")
+  [ "$(printf '%s' "$out" | shown_tasks)" = '["a","c"]' ] || fail "the Open button did not filter its rows"
+  out=$(render "$board" "[{\"click\":{\"attr\":\"data-filter\",\"value\":\"waiting\"}},$(fill_filter gadget)]")
+  [ "$(printf '%s' "$out" | shown_tasks)" = '["c"]' ] || fail "the filter text reached past the Waiting button"
+  out=$(render "$board" "[{\"click\":{\"attr\":\"data-filter\",\"value\":\"changed\"}},$(fill_filter gadget)]")
+  [ "$(printf '%s' "$out" | shown_tasks)" = '["a"]' ] || fail "the filter text reached past the Changed button"
+  out=$(render "$board" "[$(fill_filter gadget),{\"click\":{\"attr\":\"data-filter\",\"value\":\"waiting\"}}]")
+  [ "$(printf '%s' "$out" | shown_tasks)" = '["c"]' ] || fail "a button click dropped the filter text"
+  pass "every word must match, and the text filters only the rows of the active button"
+}
+
+test_each_button_counts_its_matching_tasks_only_while_the_box_has_text() {
+  local home board out
+  home=$(make_home search-counts)
+  seed_search_log "$home"
+  board=$(refresh_board "$home")
+  out=$(render "$board" '[]')
+  printf '%s' "$out" | jq -e '[.nodes[] | select(.attrs["data-filter"] != null) | .text] == ["Open (4)","Changed in this iteration (1)","Waiting on you (1)","All (4)"]' >/dev/null \
+    || fail "an empty box changed the counts"
+  out=$(render "$board" "[$(fill_filter gadget)]")
+  printf '%s' "$out" | jq -e '[.nodes[] | select(.attrs["data-filter"] != null) | .text] == ["Open (2)","Changed in this iteration (1)","Waiting on you (1)","All (2)"]' >/dev/null \
+    || fail "the buttons did not count their matches: $(printf '%s' "$out" | jq -c '[.nodes[] | select(.attrs["data-filter"] != null) | .text]')"
+  out=$(render "$board" "[$(fill_filter zed-6169)]")
+  printf '%s' "$out" | jq -e '[.nodes[] | select(.attrs["data-filter"] != null) | .text] == ["Open (1)","Changed in this iteration (1)","Waiting on you (0)","All (1)"]' >/dev/null \
+    || fail "a button with no match did not show 0"
+  pass "each button shows the count of tasks matching the box text, and plain counts return when it is empty"
+}
+
+test_escape_or_the_clear_button_clears_the_text_and_restores_the_rows() {
+  local home board out esc
+  home=$(make_home search-clear)
+  seed_search_log "$home"
+  board=$(refresh_board "$home")
+  esc='{"keyin":{"key":"Escape","name":"taskfilter"}}'
+  out=$(render "$board" "[$(fill_filter gadget),$esc]")
+  [ "$(printf '%s' "$out" | shown_tasks)" = '["a","b","c","d"]' ] || fail "Esc did not restore the rows"
+  [ "$(printf '%s' "$out" | filter_box | jq -r .value)" = "" ] || fail "Esc did not clear the box"
+  out=$(render "$board" "[$(fill_filter gadget),{\"click\":{\"attr\":\"aria-label\",\"value\":\"Clear the filter text\"}}]")
+  [ "$(printf '%s' "$out" | shown_tasks)" = '["a","b","c","d"]' ] || fail "the x button did not restore the rows"
+  [ "$(printf '%s' "$out" | filter_box | jq -r .value)" = "" ] || fail "the x button did not clear the box"
+  printf '%s' "$out" | jq -e '.focused.attrs["aria-label"] == "Filter tasks by text"' >/dev/null \
+    || fail "the x button did not return focus to the box"
+  out=$(render "$board" '[]')
+  printf '%s' "$out" | jq -e '[.nodes[] | select(.attrs["aria-label"] == "Clear the filter text") | .hidden] == [true]' >/dev/null \
+    || fail "the x button showed with no text"
+  out=$(render "$board" "[{\"click\":{\"attr\":\"data-task\",\"value\":\"a\"}},$(fill_filter gadget),$esc]")
+  printf '%s' "$out" | jq -e '[.nodes[] | select(.attrs.id == "rb-panel") | .hidden] == [false]' >/dev/null \
+    || fail "Esc in the box closed the open task panel instead of clearing the text"
+  out=$(render "$board" "[{\"click\":{\"attr\":\"data-task\",\"value\":\"a\"}},$(fill_filter gadget),$esc,{\"key\":\"Escape\"}]")
+  printf '%s' "$out" | jq -e '[.nodes[] | select(.attrs.id == "rb-panel") | .hidden] == [true]' >/dev/null \
+    || fail "Esc with an empty box no longer closes the panel"
+  pass "Esc and the x button clear the filter text and restore the rows, and Esc still closes the panel when the box is empty"
+}
+
+test_the_filter_text_survives_a_reload_like_the_button_choice() {
+  local home board out store
+  home=$(make_home search-persist)
+  seed_search_log "$home"
+  board=$(refresh_board "$home")
+  store="$TMP_ROOT/search-persist.storage.json"
+  rm -f "$store"
+  render "$board" "[{\"click\":{\"attr\":\"data-filter\",\"value\":\"waiting\"}},$(fill_filter gadget)]" "$store" >/dev/null
+  jq -e '.["fm-recap-view"] | fromjson | .q == "gadget" and .filter == "waiting"' "$store" >/dev/null \
+    || fail "the view was not stored with the filter text: $(cat "$store")"
+  out=$(render "$board" '[]' "$store")
+  [ "$(printf '%s' "$out" | filter_box | jq -r .value)" = "gadget" ] || fail "the reloaded box lost its text"
+  [ "$(printf '%s' "$out" | shown_tasks)" = '["c"]' ] || fail "the reloaded board did not apply the text inside the stored button: $(printf '%s' "$out" | shown_tasks)"
+  render "$board" "[{\"click\":{\"attr\":\"aria-label\",\"value\":\"Clear the filter text\"}}]" "$store" >/dev/null
+  jq -e '.["fm-recap-view"] | fromjson | .q == ""' "$store" >/dev/null || fail "clearing the box did not clear the stored text"
+  pass "the filter text persists across a reload with the button choice and clears from storage with the box"
+}
+
+test_a_data_refresh_keeps_the_filter_text_and_the_cursor() {
+  local home board out poll
+  home=$(make_home search-poll)
+  seed_search_log "$home"
+  board=$(refresh_board "$home")
+  cp "$(dirname "$board")/bearings-board.data.js" "$TMP_ROOT/search-poll-old.js"
+  entry 3 '["a","b","c","d"]' "{\"b\": $(rev b done "Beta service" '{"theme":"WX","summary":"Retry queue done"}')}" >> "$(log_of "$home")"
+  refresh_board "$home" >/dev/null
+  cp "$(dirname "$board")/bearings-board.data.js" "$TMP_ROOT/search-poll-new.js"
+  cp "$TMP_ROOT/search-poll-old.js" "$(dirname "$board")/bearings-board.data.js"
+  poll="{\"poll\":{\"file\":\"$TMP_ROOT/search-poll-new.js\"}}"
+  out=$(render "$board" "[$(fill_filter gadget),{\"focus\":{\"name\":\"taskfilter\"}},{\"select\":{\"name\":\"taskfilter\",\"start\":2,\"end\":4}},$poll]")
+  [ "$(printf '%s' "$out" | label_of)" = "Iteration 2 of 3" ] || fail "the refresh was held back while the box had focus: $(printf '%s' "$out" | label_of)"
+  printf '%s' "$out" | filter_box | jq -e '.value == "gadget" and .selection == [2,4]' >/dev/null \
+    || fail "the refresh lost the filter text or the cursor: $(printf '%s' "$out" | filter_box)"
+  printf '%s' "$out" | jq -e '.focused.attrs["aria-label"] == "Filter tasks by text"' >/dev/null \
+    || fail "the refresh took focus out of the box: $(printf '%s' "$out" | jq -c .focused)"
+  [ "$(printf '%s' "$out" | shown_tasks)" = '["a","c"]' ] || fail "the refresh dropped the filter from the list: $(printf '%s' "$out" | shown_tasks)"
+  pass "a data refresh keeps the filter text, the cursor and the focus, and the list stays filtered"
+}
+
 test_the_captain_can_move_between_iterations() {
   local home board out
   home=$(make_home navigation)
@@ -2689,6 +2845,12 @@ fm_test_run \
   test_the_iteration_view_groups_by_theme_and_marks_each_task \
   test_rows_and_groups_are_ordered_by_priority_emoji \
   test_the_filters_narrow_the_iteration_view \
+  test_the_filter_box_matches_title_summary_problem_theme_and_every_link_field_ignoring_case \
+  test_the_filter_box_needs_every_word_and_filters_only_inside_the_active_button \
+  test_each_button_counts_its_matching_tasks_only_while_the_box_has_text \
+  test_escape_or_the_clear_button_clears_the_text_and_restores_the_rows \
+  test_the_filter_text_survives_a_reload_like_the_button_choice \
+  test_a_data_refresh_keeps_the_filter_text_and_the_cursor \
   test_the_captain_can_move_between_iterations \
   test_the_nav_never_paints_over_the_first_filter_chip_at_compact_widths \
   test_a_finished_task_stays_three_iterations_then_hides_but_remains_reachable \

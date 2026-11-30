@@ -150,6 +150,14 @@ a { color: inherit; text-decoration: none; }
   border: 1.5px solid var(--ink-900); background: var(--paper-000); color: var(--ink-900);
 }
 .rb-chip.is-active { background: var(--ink-900); color: var(--paper-000); }
+.rb-search { display: inline-flex; align-items: center; gap: 4px; flex: 1 1 200px; max-width: 320px; min-width: 0; }
+.rb-search__input {
+  font-family: var(--font-sans); font-size: var(--fs-xs); min-width: 0; flex: 1 1 auto;
+  padding: 7px 14px; border-radius: var(--radius-pill); border: 1.5px solid var(--ink-900);
+  background: var(--paper-000); color: var(--ink-900);
+}
+.rb-search__clear { font: inherit; font-weight: 800; cursor: pointer; border: 1.5px solid var(--ink-900); border-radius: 50%; width: 28px; height: 28px; padding: 0; background: var(--paper-000); color: var(--ink-900); flex: none; }
+.rb-search__clear[hidden] { display: none; }
 .rb-group { display: flex; flex-direction: column; gap: 8px; }
 .rb-group__head { display: flex; align-items: baseline; gap: 10px; }
 .rb-group__code { font-family: var(--font-display); font-size: var(--fs-h4); color: var(--rust-500); }
@@ -299,7 +307,7 @@ a { color: inherit; text-decoration: none; }
     "issue_url", "note", "summary", "emoji", "theme", "reply_terms", "kind", "hold_kind",
     "hold_until", "close", "on_hold", "links", "problem", "options"];
 
-  var st = { iter: data.iteration, filter: "open", task: null, arrived: false };
+  var st = { iter: data.iteration, filter: "open", task: null, arrived: false, q: "" };
   var FILTERS = [["open", "Open"], ["changed", "Changed in this iteration"],
     ["waiting", "Waiting on you"], ["all", "All"]];
 
@@ -384,6 +392,21 @@ a { color: inherit; text-decoration: none; }
       if (keep) rows.push({ task: t, rev: rev, hidden: hidden });
     });
     return rows;
+  }
+  /* The filter text: every whitespace-separated word must appear, case-insensitively, in the title, summary, problem, theme, or any link code or link text the row shows. */
+  function searchWords(q) { return String(q || "").toLowerCase().split(/\s+/).filter(Boolean); }
+  function searchText(rev) {
+    var parts = [rev.title, rev.summary, rev.problem, rev.theme];
+    xlinks(rev).forEach(function (l) { parts.push(l.code, l.text); });
+    return parts.filter(function (p) { return typeof p === "string"; }).join("\n").toLowerCase();
+  }
+  function textMatch(rows, q) {
+    var words = searchWords(q);
+    if (!words.length) return rows;
+    return rows.filter(function (r) {
+      var hay = searchText(r.rev);
+      return words.every(function (w) { return hay.indexOf(w) !== -1; });
+    });
   }
   /* A task the recap never described carries the default "misc" theme and no summary, so it
      shows no Recap badge. A recap line is a summary, an emoji, or a theme other than the default. */
@@ -567,12 +590,13 @@ a { color: inherit; text-decoration: none; }
      back here. Storage may be absent or throw, and the page renders the same without it. */
 
   var STORE_KEY = "fm-recap-view";
+  var SEARCH_MAX = 200;
   var restoreScroll = 0;
   function store(fn) { try { return fn(window.sessionStorage); } catch (e) { return null; } }
   function saveView() {
     store(function (s) {
       s.setItem(STORE_KEY, JSON.stringify({ iter: st.iter, filter: st.filter, task: st.task,
-        arrived: st.arrived, seen: data.iteration, scroll: restoreScroll || window.scrollY || 0 }));
+        arrived: st.arrived, seen: data.iteration, q: st.q, scroll: restoreScroll || window.scrollY || 0 }));
     });
   }
   (function restoreView() {
@@ -581,6 +605,7 @@ a { color: inherit; text-decoration: none; }
     var first = data.iterations.length ? data.iterations[0].seq : data.iteration;
     if (typeof saved.iter === "number" && saved.iter >= first && saved.iter <= data.iteration) st.iter = saved.iter;
     if (FILTERS.some(function (f) { return f[0] === saved.filter; })) st.filter = saved.filter;
+    if (typeof saved.q === "string") st.q = saved.q.slice(0, SEARCH_MAX);
     if (typeof saved.task === "string" && data.tasks.some(function (t) { return t.key === saved.task; })) st.task = saved.task;
     st.arrived = saved.arrived === true || (typeof saved.seen === "number" && data.iteration > saved.seen);
     if (typeof saved.scroll === "number") restoreScroll = saved.scroll;
@@ -595,6 +620,30 @@ a { color: inherit; text-decoration: none; }
   var page = document.getElementById("rb-page");
   var openRow = null;
   var panelBody = null;
+
+  /* The filter box is built once and re-attached on every list redraw, so a data refresh keeps its text and its cursor. */
+  var searchBox = el("div", "rb-search");
+  var searchInput = el("input", "rb-search__input");
+  searchInput.type = "text"; searchInput.name = "taskfilter"; searchInput.value = st.q;
+  searchInput.setAttribute("aria-label", "Filter tasks by text");
+  searchInput.setAttribute("placeholder", "Filter tasks");
+  searchInput.setAttribute("autocomplete", "off"); searchInput.setAttribute("spellcheck", "false");
+  var searchClear = el("button", "rb-search__clear", "\u00d7");
+  searchClear.type = "button"; searchClear.setAttribute("aria-label", "Clear the filter text");
+  searchBox.appendChild(searchInput); searchBox.appendChild(searchClear);
+  function setQuery(q) {
+    st.q = q.slice(0, SEARCH_MAX);
+    if (searchInput.value !== st.q) searchInput.value = st.q;
+    renderBoard(); saveView();
+  }
+  var composing = false;
+  searchInput.addEventListener("input", function (ev) {
+    if (composing || (ev && ev.isComposing)) return;
+    setQuery(searchInput.value);
+  });
+  searchInput.addEventListener("compositionstart", function () { composing = true; });
+  searchInput.addEventListener("compositionend", function () { composing = false; setQuery(searchInput.value); });
+  searchClear.addEventListener("click", function () { setQuery(""); searchInput.focus(); });
 
   function renderNav() {
     clear(nav);
@@ -645,20 +694,28 @@ a { color: inherit; text-decoration: none; }
   }
 
   function renderList() {
+    var kept = document.activeElement === searchInput
+      ? { a: searchInput.selectionStart, b: searchInput.selectionEnd, d: searchInput.selectionDirection } : null;
     clear(app);
     var chips = el("div", "rb-filters");
     FILTERS.forEach(function (f) {
-      var count = rowsFor(st.iter, f[0]).length;
+      var count = textMatch(rowsFor(st.iter, f[0]), st.q).length;
       var chip = el("button", "rb-chip" + (st.filter === f[0] ? " is-active" : ""), f[1] + " (" + count + ")");
       chip.type = "button"; chip.setAttribute("data-filter", f[0]);
       chip.addEventListener("click", function () { st.filter = f[0]; renderBoard(); });
       chips.appendChild(chip);
     });
+    searchClear.hidden = !st.q;
+    chips.appendChild(searchBox);
     app.appendChild(chips);
+    if (kept) {
+      searchInput.focus({ preventScroll: true });
+      try { searchInput.setSelectionRange(kept.a, kept.b, kept.d || "none"); } catch (e) { /* a field with no selection support */ }
+    }
     var flagged = rowsFor(st.iter, "open").filter(function (r) { return textFlags(r.rev).length > 0; }).length;
     if (flagged) app.appendChild(el("div", "rb-row__mark", flagged + " open " + (flagged === 1 ? "task needs" : "tasks need") + " text attention"));
-    var groups = groupRows(rowsFor(st.iter, st.filter));
-    if (!groups.length) app.appendChild(el("div", "rb-empty", "No tasks match this filter."));
+    var groups = groupRows(textMatch(rowsFor(st.iter, st.filter), st.q));
+    if (!groups.length) app.appendChild(el("div", "rb-empty", st.q ? "No tasks match this text." : "No tasks match this filter."));
     groups.forEach(function (g) {
       var sec = el("section", "rb-group");
       var head = el("div", "rb-group__head");
@@ -1149,6 +1206,7 @@ a { color: inherit; text-decoration: none; }
   /* Capture phase: editing keys in a field stay native and never reach a scroll binding. PageUp and PageDown scroll the open panel only outside a field. */
   document.addEventListener("keydown", function (ev) {
     var k = ev.key;
+    if (k === "Escape" && st.q && (ev.target === searchInput || !st.task)) { setQuery(""); return; }
     if (k === "Escape" && st.task) { closeTask(); return; }
     if (k !== "PageUp" && k !== "PageDown" && k !== "Home" && k !== "End") return;
     if (editable(ev.target)) { if (ev.stopPropagation) ev.stopPropagation(); return; }
@@ -1203,7 +1261,8 @@ a { color: inherit; text-decoration: none; }
     return null;
   }
   function busy() {
-    return editable(document.activeElement) || drafts.some(function (d) { return d.dirty; });
+    var a = document.activeElement;
+    return (a !== searchInput && editable(a)) || drafts.some(function (d) { return d.dirty; });
   }
   function applyPending() {
     if (!pending || busy()) return;

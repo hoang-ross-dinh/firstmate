@@ -19,6 +19,7 @@
 //   { "scroll": 600 }                                      set the page scroll position, firing scroll listeners
 //   { "focus":  { "name": "comment" } }                    focus a named field
 //   { "blur":   true }                                     drop focus
+//   { "select": { "name": "taskfilter", "start": 2, "end": 4 } }  set a named field's selection (the cursor when start == end)
 //   { "panelscroll": 300 }                                 set the open detail panel scroll position
 //   { "poll":   { "file": "<data.js>" } }                  run one poll tick; the page loads this data file
 //   { "poll":   { "fail": true } }                         run one poll tick whose data load fails
@@ -30,7 +31,7 @@
 //           container is cleared, a conservative stand-in for a browser clamping
 //           the scroll when page content shrinks, so a test that sees it kept
 //           knows the list was never rebuilt.
-//   nodes   flat list of {tag, cls, text, attrs, hidden, disabled} in document order
+//   nodes   flat list of {tag, cls, text, attrs, hidden, disabled, value, selection} in document order
 //   scrolledTo  the last window.scrollTo y the page asked for, or null
 //   queued  every window.lavish.queuePrompt call: {summary, tag, text, data, question}
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -56,13 +57,23 @@ class Node {
     this.parentNode = null;
     this.scrollTop = 0;
     this.clientHeight = 1000;
+    this.selectionStart = 0;
+    this.selectionEnd = 0;
+    this.selectionDirection = "none";
   }
+  setSelectionRange(a, b, d) { this.selectionStart = a; this.selectionEnd = b; this.selectionDirection = d || "none"; }
   getAttribute(k) { return k in this.attributes ? this.attributes[k] : null; }
   removeChild(n) { this.children = this.children.filter((c) => c !== n); n.parentNode = null; return n; }
   get textContent() {
     return this.children.length ? this.children.map((c) => c.textContent).join("") : this._text;
   }
   set textContent(v) {
+    // A browser blurs a focused field the moment it leaves the document and forgets its
+    // selection, so a page that rebuilds a field's container must restore both itself.
+    for (const c of this.children) for (const d of all(c)) {
+      if (document.activeElement === d) document.activeElement = null;
+      d.selectionStart = 0; d.selectionEnd = 0; d.selectionDirection = "none";
+    }
     this._text = String(v); this.children = [];
     if (this.onClear) this.onClear();
   }
@@ -186,6 +197,10 @@ try {
       const n = nodes.find((x) => x.name === arg.name);
       if (!n) throw new Error("no field: " + JSON.stringify(arg));
       n.focus();
+    } else if (kind === "select") {
+      const n = nodes.find((x) => x.name === arg.name);
+      if (!n) throw new Error("no field: " + JSON.stringify(arg));
+      n.setSelectionRange(arg.start, arg.end);
     } else if (kind === "blur") {
       document.activeElement = null;
     } else if (kind === "panelscroll") {
@@ -212,6 +227,8 @@ const nodes = [byId.get("rb-page"), ...["rb-nav", "rb-app", "rb-panel", "rb-stal
   attrs: n.attributes,
   hidden: n.hidden,
   disabled: n.disabled,
+  value: n.value,
+  selection: [n.selectionStart, n.selectionEnd],
   scrollTop: n.scrollTop,
 }));
 if (storagePath) writeFileSync(storagePath, JSON.stringify(Object.fromEntries(store)));
