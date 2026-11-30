@@ -156,12 +156,28 @@
 # config/recap-ticket-url, carried to the page as the payload field ticket_re, so
 # without that setting only MR references are checked.
 #
+# TASK CONTEXT GATE. Every open task on the board must carry its context. The
+# body of a task is its summary plus its problem, each trimmed of surrounding
+# whitespace, as the revision will store them. A body is empty when both are blank
+# and near-empty when the two together hold fewer than 40 characters. A done task
+# is exempt. A publish that would put an open task on the board for the first time
+# (no earlier revision in the log) with an empty or near-empty body is refused:
+# nothing is appended and no board is built, each such task is named by its key and
+# the missing field, and the exit status is 1. An open task that is already on the
+# board and has a thin body is only reported, one warning line per task on stderr,
+# so a task that predates the rule never makes the board unpublishable. Every home
+# runs this one script, so the same rule covers main and secondmate tasks, and a
+# task key of the form "<home>:<id>" is named as such. refresh reads the log only,
+# so it neither refuses nor warns.
+#
 # THE BOARD PAYLOAD is fm-recap-board.v1: the last 30 iterations are navigable,
 # and every task carries all of its revisions in full, so the board renders each
 # one as the same card. The log keeps everything.
 #
 # FM_RECAP_COLLECT_FILE (tests only) replaces the backlog collection with a
 # JSON file of the shape { "tasks": [...], "warnings": [...] }.
+# FM_RECAP_CONTEXT_GATE=off (tests only) skips the task context gate, so the many
+# fixtures that publish tasks with a one-word summary need no padding.
 # FM_RECAP_LIST_LIMIT (tests only) replaces the first listing limit of 1000. A
 # listing that still reports `count: N of M total` is read again at M.
 set -eu
@@ -523,6 +539,29 @@ compose_entry() {  # <entries.json> <collected.json> <recap.json>
       }'
 }
 
+# The task context gate. Prints one line per open task whose summary plus problem
+# is empty or under CONTEXT_FLOOR characters: "refuse <key> <why>" when the task has
+# no earlier revision in the log, "warn <key> <why>" when it does. The body is read
+# from the stored revision after this publish, so it is what the board will show.
+CONTEXT_FLOOR=40
+check_context() {  # <entries.json> <collected.json> <entry-json>
+  jq -r --argjson floor "$CONTEXT_FLOOR" --argjson entry "$3" --slurpfile collected "$2" '
+    def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
+    (reduce (.[] | .revisions | to_entries[]) as $r ({}; .[$r.key] = $r.value)) as $last
+    | ($last + $entry.revisions) as $now
+    | $collected[0].tasks[]
+    | select(.state != "done")
+    | .key as $k
+    | ($now[$k] // {}) as $rev
+    | (($rev.summary // "") | trim) as $s
+    | (($rev.problem // "") | trim) as $p
+    | (($s | length) + ($p | length)) as $n
+    | (if $n == 0 then "summary and problem are both empty"
+       elif $n < $floor then "summary and problem hold \($n) characters, the floor is \($floor)"
+       else empty end) as $why
+    | "\(if $last[$k] == null then "refuse" else "warn" end) \($k) \($why)"' "$1"
+}
+
 # --- board payload ------------------------------------------------------------
 
 # Comment notes and their replies from the inbox, matched by their task tag.
@@ -617,7 +656,7 @@ run_build() {  # <board.json>
 }
 
 command_publish() {
-  local recap=${1:-$RECAP_DEFAULT} work entries collected entry board out iteration themes waiting url
+  local recap=${1:-$RECAP_DEFAULT} work entries collected entry board out iteration themes waiting url context
   [ "$#" -le 1 ] || { usage >&2; exit 2; }
   command -v jq >/dev/null 2>&1 || fail "jq is required"
   [ -f "$recap" ] || fail "recap data does not exist: $recap (rebuild it from the log with: fm-recap-publish.sh restore)"
@@ -631,6 +670,21 @@ command_publish() {
   collect > "$collected" || { rm -rf -- "$work"; fail "cannot collect the backlogs"; }
   entry=$(compose_entry "$entries" "$collected" "$recap") \
     || { rm -rf -- "$work"; fail "cannot compose the iteration entry"; }
+  # A new open task with no context never reaches the board. A thin task that is
+  # already on it is reported and still published.
+  context=''
+  if [ "${FM_RECAP_CONTEXT_GATE:-on}" != off ]; then
+    context=$(check_context "$entries" "$collected" "$entry") \
+      || { rm -rf -- "$work"; fail "cannot check the task context"; }
+  fi
+  if [ -n "$context" ]; then
+    printf '%s\n' "$context" | sed -n 's/^warn \([^ ]*\) \(.*\)$/fm-recap-publish: warning: task \1 has little context: \2/p' >&2
+    if printf '%s\n' "$context" | grep -q '^refuse '; then
+      printf '%s\n' "$context" | sed -n 's/^refuse \([^ ]*\) \(.*\)$/fm-recap-publish: task \1: \2/p' >&2
+      rm -rf -- "$work"
+      fail "a new task needs a summary or problem of at least $CONTEXT_FLOOR characters, so nothing was published"
+    fi
+  fi
   # The new entry joins the readable entries so the board shows this iteration.
   jq -c --argjson e "$entry" '. + [$e]' "$entries" > "$work/with-entry.json"
   collect_comments > "$work/comments.json"

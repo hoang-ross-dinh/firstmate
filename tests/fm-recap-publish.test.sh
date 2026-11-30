@@ -83,6 +83,7 @@ home_run() {  # <home> <command...>
     FM_PROCEVENT_CLAIM_ROOT="$home/procevent-claims" \
     LAVISH_AXI_STATE_DIR="$home/lavish-state" \
     FM_RECAP_COLLECT_FILE="$home/collect.json" \
+    FM_RECAP_CONTEXT_GATE="${FM_RECAP_CONTEXT_GATE:-off}" \
     "$@"
 }
 
@@ -2553,7 +2554,105 @@ test_a_poll_updates_the_last_response_keeping_scroll_focus_and_an_unsent_comment
   pass "a poll shows the newer last response keeping scroll and focus, and waits while a comment is unsent"
 }
 
+# --- task context gate --------------------------------------------------------
+
+# Publish with the context gate on, which home_run turns off by default so the
+# older fixtures need no padded summaries. Output holds stdout and stderr.
+gated_publish() {  # <home>
+  FM_RECAP_CONTEXT_GATE=on home_run "$1" "$PUBLISH" publish "$1/recap.json" 2>&1
+}
+
+GOOD_SUMMARY="Decide whether to merge the parser fix before the release cut."
+
+test_a_new_open_task_with_no_summary_or_problem_is_refused_and_nothing_is_written() {
+  local home out status=0
+  home=$(make_home gate-empty)
+  write_collect "$home" "[$(collected a queued "Task A")]"
+  write_recap "$home" '{}'
+  out=$(gated_publish "$home") || status=$?
+  [ "$status" -eq 1 ] || fail "an empty new task did not exit 1 (got $status): $out"
+  printf '%s\n' "$out" | grep -q 'task a: summary and problem are both empty' || fail "the refusal did not name the task and the missing fields: $out"
+  [ ! -e "$(log_of "$home")" ] || fail "a refused publish wrote an iteration"
+  [ ! -e "$home/lavish-calls" ] || fail "a refused publish built a board"
+  pass "a new open task with no summary or problem is refused and nothing is written"
+}
+
+test_a_new_open_task_under_the_character_floor_is_refused_after_trimming() {
+  local home out status=0
+  home=$(make_home gate-near-empty)
+  write_collect "$home" "[$(collected a queued "Task A")]"
+  write_recap "$home" "{\"a\": {\"summary\": \"   Fix it   \", \"problem\": \"  later  \"}}"
+  out=$(gated_publish "$home") || status=$?
+  [ "$status" -eq 1 ] || fail "a near-empty new task did not exit 1 (got $status): $out"
+  printf '%s\n' "$out" | grep -q 'task a: summary and problem hold 11 characters, the floor is 40' || fail "the refusal did not count the trimmed text: $out"
+  [ ! -e "$(log_of "$home")" ] || fail "a refused publish wrote an iteration"
+  pass "a new open task under the character floor is refused after trimming"
+}
+
+test_one_thin_new_task_refuses_the_whole_publish_and_leaves_the_log_alone() {
+  local home out status=0
+  home=$(make_home gate-whole)
+  write_collect "$home" "[$(collected a queued "Task A"),$(collected b queued "Task B")]"
+  write_recap "$home" "{\"a\": {\"summary\": \"$GOOD_SUMMARY\"}}"
+  out=$(gated_publish "$home") || status=$?
+  [ "$status" -eq 1 ] || fail "a publish with one thin new task did not exit 1: $out"
+  printf '%s\n' "$out" | grep -q 'task b:' || fail "the refusal did not name the thin task: $out"
+  ! printf '%s\n' "$out" | grep -q 'task a:' || fail "the refusal named the task that has context: $out"
+  [ ! -e "$(log_of "$home")" ] || fail "a partial board was recorded"
+  pass "one thin new task refuses the whole publish and leaves the log alone"
+}
+
+test_a_thin_task_already_on_the_board_warns_and_still_publishes() {
+  local home out status=0
+  home=$(make_home gate-existing)
+  write_collect "$home" "[$(collected a queued "Task A")]"
+  write_recap "$home" '{"a": {"summary": "short"}}'
+  publish "$home" >/dev/null || fail "the setup publish failed"
+  out=$(gated_publish "$home") || status=$?
+  [ "$status" -eq 0 ] || fail "a thin task already on the board blocked the publish: $out"
+  printf '%s\n' "$out" | grep -q 'warning: task a has little context: summary and problem hold 5 characters' || fail "the publish did not warn about the thin task: $out"
+  printf '%s\n' "$out" | grep -qx 'iteration: 2' || fail "the publish did not record iteration 2: $out"
+  pass "a thin task already on the board warns and still publishes"
+}
+
+test_a_summary_or_a_problem_of_enough_text_passes_without_a_warning() {
+  local home out
+  home=$(make_home gate-pass)
+  write_collect "$home" "[$(collected a queued "Task A"),$(collected b in_flight "Task B"),$(collected c done "Task C")]"
+  write_recap "$home" "{\"a\": {\"summary\": \"$GOOD_SUMMARY\"}, \"b\": {\"problem\": \"$GOOD_SUMMARY\"}}"
+  out=$(gated_publish "$home") || fail "a task with context was refused: $out"
+  ! printf '%s\n' "$out" | grep -q 'warning\|task [abc]:' || fail "a task with context, or a done task, drew a message: $out"
+  jq -e '.tasks | length == 3' "$(log_of "$home")" >/dev/null || fail "the iteration did not hold all three tasks"
+  pass "a summary or a problem of enough text passes without a warning, and a done task is exempt"
+}
+
+test_a_second_mate_task_is_refused_by_its_home_key_and_the_rule_runs_from_a_second_mate_home() {
+  local home out status=0
+  home=$(make_home gate-main)
+  write_collect "$home" "[$(collected side:t1 queued "Task T1")]"
+  write_recap "$home" '{}'
+  out=$(gated_publish "$home") || status=$?
+  [ "$status" -eq 1 ] || fail "an empty second-mate task did not exit 1: $out"
+  printf '%s\n' "$out" | grep -q 'task side:t1: summary and problem are both empty' || fail "the refusal did not name the home key: $out"
+  home=$(make_home gate-side)
+  write_collect "$home" "[$(collected t2 queued "Task T2")]"
+  write_recap "$home" '{}'
+  status=0
+  out=$(gated_publish "$home") || status=$?
+  [ "$status" -eq 1 ] || fail "an empty task published from a second-mate home did not exit 1: $out"
+  [ ! -e "$(log_of "$home")" ] || fail "a second-mate home wrote an iteration for an empty task"
+  write_recap "$home" "{\"t2\": {\"summary\": \"$GOOD_SUMMARY\"}}"
+  gated_publish "$home" >/dev/null || fail "a second-mate home refused a task with context"
+  pass "a second-mate task is refused by its home key and the rule runs from a second-mate home"
+}
+
 fm_test_run \
+  test_a_new_open_task_with_no_summary_or_problem_is_refused_and_nothing_is_written \
+  test_a_new_open_task_under_the_character_floor_is_refused_after_trimming \
+  test_one_thin_new_task_refuses_the_whole_publish_and_leaves_the_log_alone \
+  test_a_thin_task_already_on_the_board_warns_and_still_publishes \
+  test_a_summary_or_a_problem_of_enough_text_passes_without_a_warning \
+  test_a_second_mate_task_is_refused_by_its_home_key_and_the_rule_runs_from_a_second_mate_home \
   test_a_board_comment_becomes_one_tagged_inbox_note_and_no_answer \
   test_a_secondmate_answer_reaches_the_first_mate_as_one_answer_note \
   test_a_comment_that_names_a_task_never_reaches_the_answer_intake \

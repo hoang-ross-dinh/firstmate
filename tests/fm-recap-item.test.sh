@@ -474,9 +474,9 @@ test_against_the_real_publish_the_default_file_is_the_one_publish_reads() {
     warnings: []}' > "$e2e/home/collect.json"
   jq -c -n '{schema: "fm-recap.v1", tasks: {}}' > "$e2e/home/data/recap.json"
   out=$(FM_HOME="$e2e/home" FM_RECAP_COLLECT_FILE="$e2e/home/collect.json" "$e2e/bin/fm-recap-item.sh" \
-    --new t1 --theme LW --summary 'first' 2>&1) || fail "item without a path failed: $out"
+    --new t1 --theme LW --summary 'The first summary states what, why and the ask.' 2>&1) || fail "item without a path failed: $out"
   assert_contains "$out" "changed: LW" "the edit of the default file reaches the board"
-  assert_equals '"first"' "$(jq -c .tasks.t1.summary "$e2e/home/data/recap.json")" "the home data file holds the edit"
+  assert_equals '"The first summary states what, why and the ask."' "$(jq -c .tasks.t1.summary "$e2e/home/data/recap.json")" "the home data file holds the edit"
   pass "against the real publish the default file is the one publish reads"
 }
 
@@ -500,7 +500,7 @@ test_against_the_real_publish_a_non_task_key_is_reported_and_a_task_key_is_not()
     out=$(cat "$e2e/out.txt")
     err=$(cat "$e2e/err.txt")
   }
-  e2e_item --new t1 --theme LW --summary 'first'
+  e2e_item --new t1 --theme LW --summary 'The first summary states what, why and the ask.'
   expect_code 0 "$status" "new task item"
   assert_contains "$out" "changed: LW" "a new item for a backlog task is reported as changed"
   assert_equals "" "$err" "no warning for a backlog task"
@@ -631,7 +631,7 @@ test_against_the_real_publish_options_derive_the_terms_and_the_warning_stops_onc
   }
   write_collect_e2e false
   jq -c -n '{schema: "fm-recap.v1", tasks: {}}' > "$e2e/recap.json"
-  e2e_item --new t1 --theme LW --summary 'first' --reply-term stale
+  e2e_item --new t1 --theme LW --summary 'The first summary states what, why and the ask.' --reply-term stale
   expect_code 0 "$status" "an item that starts with a bare reply term"
   e2e_item --key t1 --problem 'Synthetic problem.' \
     --option 'term=go-a,means=Do the thing.,next=The worker does it.' --option 'term=go-b,means=Do nothing.'
