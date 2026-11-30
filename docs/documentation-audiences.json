@@ -964,6 +964,26 @@
     {
       "path": "openspec/specs/recap-board-context-gate/spec.md",
       "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-30-board-text-filter/design.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-30-board-text-filter/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-30-board-text-filter/specs/recap-board-text-filter/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-30-board-text-filter/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/recap-board-text-filter/spec.md",
+      "audience": "maintainer-architecture"
     }
   ]
 }
