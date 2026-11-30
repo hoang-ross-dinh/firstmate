@@ -944,6 +944,26 @@
     {
       "path": "openspec/specs/spawn-claude-session-resume/spec.md",
       "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-30-board-require-context/design.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-30-board-require-context/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-30-board-require-context/specs/recap-board-context-gate/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-30-board-require-context/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/recap-board-context-gate/spec.md",
+      "audience": "maintainer-architecture"
     }
   ]
 }
