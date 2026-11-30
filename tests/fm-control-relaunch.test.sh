@@ -998,6 +998,10 @@ test_relaunch_keeps_the_recorded_main_agent() {
   dir=$(new_case keepagent rl7)
   add_ship_task "$dir" rl7 claude
   echo "agent=fm-coder" >> "$dir/home/state/rl7.meta"
+  # Only the captain saves trust for the conventions directory the agent launch adds.
+  mkdir -p "$dir/user-home/.config/harness/agents"
+  printf '{"projects":{"%s":{"hasTrustDialogAccepted":true}}}\n' \
+    "$(cd "$dir/user-home/.config/harness/agents" && pwd -P)" > "$dir/user-home/.claude.json"
   out=$(run_control "$dir" rl7 relaunch --note "same agent"); rc=$?
   expect_code 0 "$rc" "a same-harness relaunch of an agent worker should succeed"$'\n'"$out"
   [ "$(meta_field "$dir" rl7 agent)" = fm-coder ] || fail "the record should keep the main agent across a relaunch"

@@ -2243,6 +2243,9 @@ The agent applies to ship and scout workers, never to a secondmate or the primar
 The spawn selects the agent with the `agent` key of the worker's firstmate-written Claude settings rather than a raw launch command, so busy-state wiring and relaunch keep working.
 It records `agent=` in the task record, so a relaunch on the same harness keeps the agent and a relaunch onto another harness drops it.
 It also grants the worker read access to `~/.config/harness/agents/`, the private directory where the agent finds its conventions, and creates that directory when it is absent.
+Claude Code asks "Adding a new directory" for an added directory that no saved workspace trust covers, and answering it saves nothing, so the spawn first reads the launching user's Claude store and refuses, naming the fix, unless `projects["<home>/.config/harness/agents"].hasTrustDialogAccepted` (or a parent's) is `true`.
+Save it once by running `claude` in that directory and accepting the trust dialog.
+The spawn never writes this trust.
 The agent file itself must be installed where Claude Code finds it; a missing agent stops the worker at start.
 A brief for such a worker is scaffolded with `bin/fm-brief.sh --agent <name>`, which replaces the [home brief include](#home-brief-include-configbrief-includemd) with one conventions line.
 `bin/fm-spawn.sh` refuses a spawn whose agent differs from the one its brief names.

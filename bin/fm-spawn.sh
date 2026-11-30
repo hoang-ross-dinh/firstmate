@@ -117,7 +117,10 @@
 #   .claude/settings.local.json, never as a raw launch command, so busy-state
 #   wiring and relaunch keep working. It is recorded as agent= in the task record,
 #   which --relaunch reads to keep the replacement on the same agent. The launch
-#   also grants read access to ~/.config/harness/agents/ with an --add-dir. Refused
+#   also grants read access to ~/.config/harness/agents/ with an --add-dir and
+#   refuses, naming the one-time fix, unless Claude's store already holds trust
+#   for that directory (a read-only check, so the add-directory dialog never
+#   opens). Refused
 #   on --secondmate, on a raw launch command, and on any harness but claude.
 #   --model <name> and --effort <low|medium|high|xhigh|max|ultra> are concrete profile
 #   axes chosen by firstmate at intake. They are only threaded into harnesses whose
@@ -4223,6 +4226,33 @@ claude_add_dirs_flag() {  # <kind> <state-dir> <data-dir> <code-root> <task-id> 
   printf '%s' "$out"
 }
 
+# Read-only preflight for the add-directory trust question (see the claude
+# launch above). The directory counts as trusted when the launching user's Claude
+# store holds hasTrustDialogAccepted for its resolved path or for a parent of it,
+# the same coverage Claude Code applies. Nothing is written here.
+agent_conventions_trust_check() {
+  local dir store
+  dir="$HOME/.config/harness/agents"
+  [ ! -d "$dir" ] || dir=$(cd "$dir" && pwd -P) || return 1
+  store="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
+  if node -e '
+    const fs = require("node:fs");
+    let projects = {};
+    try { projects = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).projects || {}; } catch (e) { process.exit(1); }
+    let d = process.argv[2];
+    for (;;) {
+      if (projects[d] && projects[d].hasTrustDialogAccepted === true) process.exit(0);
+      const up = require("node:path").dirname(d);
+      if (up === d) process.exit(1);
+      d = up;
+    }
+  ' "$store" "$dir" 2>/dev/null; then
+    return 0
+  fi
+  echo "error: Claude trust is not saved for the agent conventions directory $dir; a worker with an agent would wait on Claude's \"Adding a new directory\" question. Save it once: mkdir -p '$dir' && (cd '$dir' && claude) and accept the trust dialog, or set hasTrustDialogAccepted to true for that path under projects in $store; $(spawn_endpoint_hint)" >&2
+  return 1
+}
+
 resolved_existing_dir() {
   local path=$1
   [ -d "$path" ] || {
@@ -6450,6 +6480,15 @@ claude*)
   if ! "$FM_ROOT/bin/fm-claude-trust.sh" "${spawn_trust_args[@]}" >/dev/null; then
     echo "error: could not pre-register Claude workspace trust for $WT; refusing to launch a claude worker that would wedge on the trust dialog; $(spawn_endpoint_hint)" >&2
     exit 1
+  fi
+  # A ship or scout worker with an agent launches with --add-dir on the agent
+  # conventions directory (claude_add_dirs_flag). Claude Code asks about an added
+  # directory that no saved workspace trust covers, at every launch, with the
+  # cursor on "No, exit", and answering it saves nothing. Only the captain
+  # records that trust, so the spawn reads the store and refuses with the
+  # one-time step instead of launching a worker that would wedge.
+  if [ "$KIND" != secondmate ] && [ -n "$AGENT" ]; then
+    agent_conventions_trust_check || exit 1
   fi
   ;;
 agy)

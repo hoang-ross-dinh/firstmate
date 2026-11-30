@@ -518,6 +518,7 @@ test_recorded_dispatch_agent_must_reach_the_spawn() {
   read_case_record "$rec"
   enable_dispatch_profile "$HOME_DIR"
   record_dispatch "$HOME_DIR" "$id" clear claude sonnet '' fm-coder
+  save_conventions_trust "$HOME_DIR"
 
   out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --harness claude --model sonnet)
   status=$?
@@ -880,11 +881,23 @@ test_chained_raw_launch_strips_ai_trailer_in_every_step() {
   pass "a chained raw launch commits through the AI-trailer strip in every step"
 }
 
+# Claude Code asks "Adding a new directory" for an --add-dir that no saved
+# workspace trust covers, and only the captain saves that trust, so the spawn
+# reads the store and refuses unless the conventions directory is trusted.
+# save_conventions_trust <home-dir> [path]: save it in the test's throwaway store.
+save_conventions_trust() {
+  local conv=${2:-}
+  mkdir -p "$1/user-home/.config/harness/agents"
+  [ -n "$conv" ] || conv=$(cd "$1/user-home/.config/harness/agents" && pwd -P)
+  printf '{"projects":{"%s":{"hasTrustDialogAccepted":true}}}\n' "$conv" > "$1/user-home/.claude.json"
+}
+
 test_claude_agent_selects_the_main_agent_through_settings() {
   local rec id out status launch settings conv
   id=agent-claude-z1
   rec=$(make_spawn_case agent-claude claude "$id")
   read_case_record "$rec"
+  save_conventions_trust "$HOME_DIR"
 
   out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --agent fm-coder)
   status=$?
@@ -919,6 +932,66 @@ test_claude_without_agent_gets_no_agent_key_or_conventions_grant() {
   pass "a claude spawn without --agent is unchanged"
 }
 
+test_claude_agent_spawn_refuses_without_saved_conventions_trust() {
+  local rec id out status store
+  id=agent-notrust-z7
+  rec=$(make_spawn_case agent-notrust claude "$id")
+  read_case_record "$rec"
+  store="$HOME_DIR/user-home/.claude.json"
+
+  # No saved trust at all: the refusal names the dialog and the one-time fix, and
+  # nothing is launched or published.
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --agent fm-coder)
+  status=$?
+  expect_code 1 "$status" "an agent spawn without saved conventions trust must refuse"$'\n'"$out"
+  assert_contains "$out" "Adding a new directory" "the refusal must name the dialog it prevents"
+  assert_contains "$out" "hasTrustDialogAccepted" "the refusal must name the one-time fix"
+  [ ! -s "$LAUNCH_LOG" ] || fail "no worker may be launched without conventions trust"
+  assert_absent "$HOME_DIR/state/$id.meta" "a refused spawn must publish no task record"
+  # The spawn only reads the entry: it must never save trust on the captain's behalf.
+  ! grep -q 'harness/agents' "$store" || fail "the spawn must not write trust for the conventions directory"
+
+  # Trust saved for an unrelated directory does not count.
+  printf '{"projects":{"/somewhere/else":{"hasTrustDialogAccepted":true}}}\n' > "$store"
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --agent fm-coder)
+  expect_code 1 $? "trust for another directory must not satisfy the check"$'\n'"$out"
+
+  # A trust entry that is false does not count.
+  mkdir -p "$HOME_DIR/user-home/.config/harness/agents"
+  printf '{"projects":{"%s":{"hasTrustDialogAccepted":false}}}\n' \
+    "$(cd "$HOME_DIR/user-home/.config/harness/agents" && pwd -P)" > "$store"
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --agent fm-coder)
+  expect_code 1 $? "a declined trust entry must not satisfy the check"$'\n'"$out"
+  pass "claude --agent refuses without saved conventions trust and names the one-time fix"
+}
+
+test_claude_agent_spawn_accepts_trust_saved_on_a_parent_directory() {
+  local rec id out status
+  id=agent-parent-z8
+  rec=$(make_spawn_case agent-parent claude "$id")
+  read_case_record "$rec"
+  mkdir -p "$HOME_DIR/user-home/.config/harness/agents"
+  save_conventions_trust "$HOME_DIR" "$(cd "$HOME_DIR/user-home/.config/harness" && pwd -P)"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --agent fm-coder)
+  status=$?
+  expect_code 0 "$status" "trust saved on a parent directory covers the conventions directory"$'\n'"$out"
+  pass "claude --agent accepts conventions trust saved on a parent directory"
+}
+
+test_claude_without_agent_needs_no_conventions_trust() {
+  local rec id out status
+  id=agent-none-z9
+  rec=$(make_spawn_case agent-none-trust claude "$id")
+  read_case_record "$rec"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR")
+  status=$?
+  expect_code 0 "$status" "a spawn with no agent must not need conventions trust"$'\n'"$out"
+  [ ! -e "$HOME_DIR/user-home/.config/harness/agents" ] || fail "no agent means the conventions directory must not be created"
+  pass "a claude spawn without --agent needs no conventions trust"
+}
+
 test_agent_refusals_launch_nothing() {
   local rec id out status
   id=agent-refuse-z3
@@ -950,6 +1023,7 @@ test_agent_brief_and_spawn_must_agree() {
   rec=$(make_spawn_case agent-brief claude "$id")
   read_case_record "$rec"
   printf '%s\n' '# Conventions' 'Conventions: from your agent (fm-coder) and ~/.config/harness/agents/.' >> "$HOME_DIR/data/$id/brief.md"
+  save_conventions_trust "$HOME_DIR"
 
   out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR")
   status=$?
@@ -3397,6 +3471,9 @@ test_claude_secondmate_launch_carries_the_attribution_policy
 test_active_dispatch_profile_does_not_block_secondmate_launch
 test_claude_agent_selects_the_main_agent_through_settings
 test_claude_without_agent_gets_no_agent_key_or_conventions_grant
+test_claude_agent_spawn_refuses_without_saved_conventions_trust
+test_claude_agent_spawn_accepts_trust_saved_on_a_parent_directory
+test_claude_without_agent_needs_no_conventions_trust
 test_agent_refusals_launch_nothing
 test_agent_brief_and_spawn_must_agree
 
