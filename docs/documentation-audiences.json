@@ -874,6 +874,18 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "openspec/changes/archive/2026-11-30-agent-add-dir-trust/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-30-agent-add-dir-trust/specs/crew-briefs/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-30-agent-add-dir-trust/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "openspec/specs/crew-briefs/spec.md",
       "audience": "maintainer-architecture"
     },
