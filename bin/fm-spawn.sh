@@ -120,7 +120,10 @@
 #   also grants read access to ~/.config/harness/agents/ with an --add-dir and
 #   refuses, naming the one-time fix, unless Claude's store already holds trust
 #   for that directory (a read-only check, so the add-directory dialog never
-#   opens). Refused
+#   opens). It also refuses, before launching anything, when Claude Code cannot
+#   find an agent definition of that name (read-only lookup of the user agents
+#   directory, the worktree's .claude/agents, and each installed plugin's
+#   agents/). Refused
 #   on --secondmate, on a raw launch command, and on any harness but claude.
 #   --model <name> and --effort <low|medium|high|xhigh|max|ultra> are concrete profile
 #   axes chosen by firstmate at intake. They are only threaded into harnesses whose
@@ -4253,6 +4256,30 @@ agent_conventions_trust_check() {
   return 1
 }
 
+# Read-only preflight for the agent definition itself. Claude Code starts a
+# worker on its default prompt, with only the agent name in the pane header, when
+# no definition of that name exists, so the spawn refuses instead. Looked up, in
+# order: the user agents directory, the worker worktree's .claude/agents, and the
+# agents/ directory of every plugin in installed_plugins.json. Nothing is written.
+agent_definition_check() {  # <agent> <worktree>
+  local name=$1 wt=$2 base plugins f
+  base="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+  plugins="$base/plugins/installed_plugins.json"
+  [ ! -f "$base/agents/$name.md" ] || return 0
+  [ ! -f "$wt/.claude/agents/$name.md" ] || return 0
+  if [ -f "$plugins" ]; then
+    while IFS= read -r f; do
+      [ -f "$f/agents/$name.md" ] && return 0
+    done < <(node -e '
+      let p = {};
+      try { p = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).plugins || {}; } catch (e) { process.exit(0); }
+      for (const v of Object.values(p)) for (const e of (Array.isArray(v) ? v : [v])) if (e && typeof e.installPath === "string") console.log(e.installPath);
+    ' "$plugins" 2>/dev/null)
+  fi
+  echo "error: Claude Code cannot find an agent definition named '$name', so a worker started with --agent $name would run on the default prompt. Checked: $base/agents/$name.md; $wt/.claude/agents/$name.md; agents/$name.md in each plugin listed in $plugins. Fix it once: install the plugin that carries '$name', or place $name.md in $base/agents; $(spawn_endpoint_hint)" >&2
+  return 1
+}
+
 resolved_existing_dir() {
   local path=$1
   [ -d "$path" ] || {
@@ -6472,6 +6499,11 @@ spawn_assert_agent_worktree
 AGY_TRUST_PREREGISTERED=0
 case "$HARNESS" in
 claude*)
+  # Checked before the trust pre-registration below, so a refused spawn writes
+  # nothing to Claude's store.
+  if [ "$KIND" != secondmate ] && [ -n "$AGENT" ]; then
+    agent_definition_check "$AGENT" "$WT" || exit 1
+  fi
   if [ "$KIND" = secondmate ]; then
     spawn_trust_args=(--secondmate-home "$PROJ_ABS" "$ID")
   else

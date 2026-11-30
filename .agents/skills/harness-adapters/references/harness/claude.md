@@ -34,6 +34,8 @@ The why-two-entries mechanism and the consent-gating logic live in the script's 
 A ship or scout spawn with an agent also adds `~/.config/harness/agents/` to the launch, and Claude Code asks "Adding a new directory" for an added directory that no saved trust covers, at every launch, because answering it holds for one session only.
 The spawn does not write that trust: only the captain saves it, so `../../../bin/fm-spawn.sh` reads the store and refuses with the one-time fix (`hasTrustDialogAccepted` for that directory) when it is absent.
 
+A ship or scout spawn with an agent also refuses before launching when Claude Code cannot find a definition of that name, because it would otherwise start a worker on the default prompt; `../../../bin/fm-spawn.sh` reads the user agents directory, the worker project's `.claude/agents`, and each installed plugin's `agents/`, and writes none of them.
+
 Never try to answer any of these dialogs with a key.
 Firstmate's key plane carries only Enter, Escape, and C-c with no arrow navigation, so it cannot move a dialog's selection at all, and these dialogs render with the cursor on their declining option, which means a sent Enter ends the session instead of accepting.
 A visible trust dialog means pre-registration did not take effect (or the project entry already carries an explicit decline) - inspect the store and the spawn's error output rather than sending keys.

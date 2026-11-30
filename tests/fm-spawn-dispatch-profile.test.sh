@@ -890,6 +890,14 @@ save_conventions_trust() {
   mkdir -p "$1/user-home/.config/harness/agents"
   [ -n "$conv" ] || conv=$(cd "$1/user-home/.config/harness/agents" && pwd -P)
   printf '{"projects":{"%s":{"hasTrustDialogAccepted":true}}}\n' "$conv" > "$1/user-home/.claude.json"
+  save_agent_definition "$1"
+}
+
+# save_agent_definition <home-dir> [name]: place a synthetic agent file in the
+# test's throwaway user agents directory, where Claude Code finds it.
+save_agent_definition() {
+  mkdir -p "$1/user-home/.claude/agents"
+  printf -- '---\nname: %s\n---\nSynthetic test agent.\n' "${2:-fm-coder}" > "$1/user-home/.claude/agents/${2:-fm-coder}.md"
 }
 
 test_claude_agent_selects_the_main_agent_through_settings() {
@@ -938,6 +946,8 @@ test_claude_agent_spawn_refuses_without_saved_conventions_trust() {
   rec=$(make_spawn_case agent-notrust claude "$id")
   read_case_record "$rec"
   store="$HOME_DIR/user-home/.claude.json"
+  # The agent definition exists, so only the missing trust can refuse.
+  save_agent_definition "$HOME_DIR"
 
   # No saved trust at all: the refusal names the dialog and the one-time fix, and
   # nothing is launched or published.
@@ -977,6 +987,70 @@ test_claude_agent_spawn_accepts_trust_saved_on_a_parent_directory() {
   status=$?
   expect_code 0 "$status" "trust saved on a parent directory covers the conventions directory"$'\n'"$out"
   pass "claude --agent accepts conventions trust saved on a parent directory"
+}
+
+test_claude_agent_spawn_refuses_a_missing_agent_definition() {
+  local rec id out status
+  id=agent-nodef-z10
+  rec=$(make_spawn_case agent-nodef claude "$id")
+  read_case_record "$rec"
+  # Conventions trust is saved, so only the missing definition can refuse.
+  save_conventions_trust "$HOME_DIR"
+  rm -f "$HOME_DIR/user-home/.claude/agents/fm-coder.md"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --agent fm-coder)
+  status=$?
+  expect_code 1 "$status" "an agent spawn with no agent definition must refuse"$'\n'"$out"
+  assert_contains "$out" "fm-coder" "the refusal must name the agent"
+  assert_contains "$out" ".claude/agents/fm-coder.md" "the refusal must list the places checked"
+  assert_contains "$out" "installed_plugins.json" "the refusal must list the plugin lookup"
+  assert_contains "$out" "install the plugin" "the refusal must give the one-line fix"
+  [ ! -s "$LAUNCH_LOG" ] || fail "no worker may be launched without an agent definition"
+  assert_absent "$HOME_DIR/state/$id.meta" "a refused spawn must publish no task record"
+  [ ! -e "$HOME_DIR/user-home/.claude/agents/fm-coder.md" ] || fail "the spawn must not create the agent file"
+  # A definition of another name does not count.
+  save_agent_definition "$HOME_DIR" other-agent
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --agent fm-coder)
+  expect_code 1 $? "an agent file with another name must not satisfy the check"$'\n'"$out"
+  pass "claude --agent refuses when no agent definition exists and names the fix"
+}
+
+test_claude_agent_spawn_finds_a_plugin_agent() {
+  local rec id out status plugin
+  id=agent-plugin-z11
+  rec=$(make_spawn_case agent-plugin claude "$id")
+  read_case_record "$rec"
+  save_conventions_trust "$HOME_DIR"
+  rm -f "$HOME_DIR/user-home/.claude/agents/fm-coder.md"
+  plugin="$HOME_DIR/user-home/.claude/plugins/cache/mk/crew/1.0.0"
+  mkdir -p "$plugin/agents"
+  printf -- '---\nname: fm-coder\n---\nSynthetic plugin agent.\n' > "$plugin/agents/fm-coder.md"
+  printf '{"version":2,"plugins":{"crew@mk":[{"scope":"user","installPath":"%s"}]}}\n' "$plugin" \
+    > "$HOME_DIR/user-home/.claude/plugins/installed_plugins.json"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --agent fm-coder)
+  status=$?
+  expect_code 0 "$status" "an agent carried by an installed plugin must launch"$'\n'"$out"
+  pass "claude --agent finds an agent definition in an installed plugin"
+}
+
+test_claude_agent_spawn_finds_a_project_agent() {
+  local rec id out status
+  id=agent-proj-z12
+  rec=$(make_spawn_case agent-proj claude "$id")
+  read_case_record "$rec"
+  save_conventions_trust "$HOME_DIR"
+  rm -f "$HOME_DIR/user-home/.claude/agents/fm-coder.md"
+  mkdir -p "$WT_DIR/.claude/agents"
+  printf -- '---\nname: fm-coder\n---\nSynthetic project agent.\n' > "$WT_DIR/.claude/agents/fm-coder.md"
+  # The spawn refuses a dirty pooled worktree, so the project agent is committed.
+  git -C "$WT_DIR" add .claude/agents/fm-coder.md
+  git -C "$WT_DIR" -c user.name=t -c user.email=t@example.invalid commit -q -m "synthetic project agent"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --agent fm-coder)
+  status=$?
+  expect_code 0 "$status" "an agent in the worker project must launch"$'\n'"$out"
+  pass "claude --agent finds an agent definition in the worker project"
 }
 
 test_claude_without_agent_needs_no_conventions_trust() {
@@ -3473,6 +3547,9 @@ test_claude_agent_selects_the_main_agent_through_settings
 test_claude_without_agent_gets_no_agent_key_or_conventions_grant
 test_claude_agent_spawn_refuses_without_saved_conventions_trust
 test_claude_agent_spawn_accepts_trust_saved_on_a_parent_directory
+test_claude_agent_spawn_refuses_a_missing_agent_definition
+test_claude_agent_spawn_finds_a_plugin_agent
+test_claude_agent_spawn_finds_a_project_agent
 test_claude_without_agent_needs_no_conventions_trust
 test_agent_refusals_launch_nothing
 test_agent_brief_and_spawn_must_agree

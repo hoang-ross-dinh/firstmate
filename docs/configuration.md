@@ -2256,7 +2256,9 @@ It also grants the worker read access to `~/.config/harness/agents/`, the privat
 Claude Code asks "Adding a new directory" for an added directory that no saved workspace trust covers, and answering it saves nothing, so the spawn first reads the launching user's Claude store and refuses, naming the fix, unless `projects["<home>/.config/harness/agents"].hasTrustDialogAccepted` (or a parent's) is `true`.
 Save it once by running `claude` in that directory and accepting the trust dialog.
 The spawn never writes this trust.
-The agent file itself must be installed where Claude Code finds it; a missing agent stops the worker at start.
+The agent file itself must be installed where Claude Code finds it, so the spawn also reads `~/.claude/agents/<name>.md`, the worker project's `.claude/agents/<name>.md`, and the `agents/` directory of each plugin in `~/.claude/plugins/installed_plugins.json`, and refuses before launching anything when none holds `<name>.md`.
+The refusal names the agent and the places checked, and its fix is to install the plugin that carries the agent or to place `<name>.md` in `~/.claude/agents`.
+The spawn never writes to any of those paths.
 A brief for such a worker is scaffolded with `bin/fm-brief.sh --agent <name>`, which replaces the [home brief include](#home-brief-include-configbrief-includemd) with one conventions line, a line telling the worker to do the work through that agent, and a line that keeps internal company data off public websites and search.
 `bin/fm-spawn.sh` refuses a spawn whose agent differs from the one its brief names.
 
