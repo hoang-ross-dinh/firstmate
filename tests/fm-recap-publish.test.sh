@@ -832,6 +832,30 @@ test_the_filter_box_needs_every_word_and_filters_only_inside_the_active_button()
   pass "every word must match, and the text filters only the rows of the active button"
 }
 
+test_a_long_row_summary_is_clamped_while_the_full_text_stays_in_the_detail_panel_and_the_filter() {
+  local home board out long
+  home=$(make_home row-clamp)
+  long="Intro words. $(printf 'filler %.0s' $(seq 1 120))hiddentailword closing."
+  {
+    entry 1 '["a"]' "{
+      \"a\": $(rev a queued "Clamp task" "$(jq -c -n --arg s "$long" '{summary: $s, blockers: "dep-1", on_hold: "waiting: review", problem: "Full problem text"}')")}"
+  } > "$(log_of "$home")"
+  board=$(refresh_board "$home")
+  out=$(render "$board" '[]')
+  printf '%s' "$out" | jq -e --arg s "$long" '[.nodes[] | select(.cls == "rb-row__sub rb-row__clamp") | .text] == [$s]' >/dev/null \
+    || fail "the row summary did not carry the clamp class"
+  printf '%s' "$out" | jq -e '[.nodes[] | select(.cls == "rb-row__sub") | .text] | sort == ["blocked by dep-1", "waiting: review"]' >/dev/null \
+    || fail "the blocked-by or On Hold line was clamped or missing"
+  out=$(render "$board" "[$(fill_filter hiddentailword)]")
+  [ "$(printf '%s' "$out" | shown_tasks)" = '["a"]' ] || fail "a word in the hidden part of the summary did not match"
+  out=$(render "$board" '[{"click":{"attr":"data-task","value":"a"}}]')
+  printf '%s' "$out" | jq -e --arg s "$long" '[.nodes[] | select(.text == $s and (.cls | test("rb-row__clamp") | not))] | length == 1' >/dev/null \
+    || fail "the detail panel did not show the full unclamped summary"
+  printf '%s' "$out" | jq -e '[.nodes[] | select(.text == "Full problem text")] | length >= 1' >/dev/null \
+    || fail "the detail panel did not show the problem"
+  pass "a long row summary is clamped, and the filter and detail panel keep the full text"
+}
+
 test_each_button_counts_its_matching_tasks_only_while_the_box_has_text() {
   local home board out
   home=$(make_home search-counts)
@@ -2847,6 +2871,7 @@ fm_test_run \
   test_the_filters_narrow_the_iteration_view \
   test_the_filter_box_matches_title_summary_problem_theme_and_every_link_field_ignoring_case \
   test_the_filter_box_needs_every_word_and_filters_only_inside_the_active_button \
+  test_a_long_row_summary_is_clamped_while_the_full_text_stays_in_the_detail_panel_and_the_filter \
   test_each_button_counts_its_matching_tasks_only_while_the_box_has_text \
   test_escape_or_the_clear_button_clears_the_text_and_restores_the_rows \
   test_the_filter_text_survives_a_reload_like_the_button_choice \
