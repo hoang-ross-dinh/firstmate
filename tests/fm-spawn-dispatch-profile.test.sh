@@ -1041,11 +1041,13 @@ test_claude_agent_spawn_finds_a_project_agent() {
   read_case_record "$rec"
   save_conventions_trust "$HOME_DIR"
   rm -f "$HOME_DIR/user-home/.claude/agents/fm-coder.md"
-  mkdir -p "$WT_DIR/.claude/agents"
-  printf -- '---\nname: fm-coder\n---\nSynthetic project agent.\n' > "$WT_DIR/.claude/agents/fm-coder.md"
-  # The spawn refuses a dirty pooled worktree, so the project agent is committed.
-  git -C "$WT_DIR" add .claude/agents/fm-coder.md
-  git -C "$WT_DIR" -c user.name=t -c user.email=t@example.invalid commit -q -m "synthetic project agent"
+  # The spawn resets the pooled worktree to the project origin base and refuses a dirty
+  # one, so the project agent is committed and pushed to the synthetic origin.
+  mkdir -p "$PROJ_DIR/.claude/agents"
+  printf -- '---\nname: fm-coder\n---\nSynthetic project agent.\n' > "$PROJ_DIR/.claude/agents/fm-coder.md"
+  git -C "$PROJ_DIR" add .claude/agents/fm-coder.md
+  git -C "$PROJ_DIR" -c user.name=t -c user.email=t@example.invalid commit -q -m "synthetic project agent"
+  git -C "$PROJ_DIR" push -q origin HEAD
 
   out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --agent fm-coder)
   status=$?
