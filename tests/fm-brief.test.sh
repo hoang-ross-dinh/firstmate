@@ -1356,12 +1356,15 @@ test_agent_brief_carries_one_conventions_line_instead_of_the_include() {
     assert_no_grep '# Home brief additions' "$brief" "$kind brief kept the include section under an agent"
     [ "$(grep -c '^Conventions: from your agent (fm-' "$brief")" = 1 ] || fail "$kind brief must carry exactly one conventions line"
     assert_grep 'config/harness/agents/' "$brief" "$kind conventions line must name the conventions directory"
+    assert_grep 'through that agent' "$brief" "$kind brief must tell the worker to work through the agent"
+    assert_grep 'never goes to a public website' "$brief" "$kind agent brief must carry the company data rule"
   done
   assert_grep 'Conventions: from your agent (fm-reviewer) and ~/.config/harness/agents/.' "$home/data/agent-scout/brief.md" "conventions line must name the agent"
 
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" agent-none some-proj --mode no-mistakes >/dev/null || fail "ship scaffold failed without --agent"
   assert_grep 'Prefer WHY comments.' "$home/data/agent-none/brief.md" "a brief without an agent must keep the standing rule text"
   assert_no_grep '^Conventions: from your agent' "$home/data/agent-none/brief.md" "a brief without an agent must not carry the conventions line"
+  assert_no_grep 'never goes to a public website' "$home/data/agent-none/brief.md" "a brief without an agent must not carry the agent data rule"
 
   out=$(FM_HOME="$home" FM_SECONDMATE_CHARTER='Supervise.' "$ROOT/bin/fm-brief.sh" agent-mate --secondmate --no-projects --agent fm-coder 2>&1); rc=$?
   expect_code 1 "$rc" "a secondmate charter must refuse --agent"

@@ -1251,6 +1251,28 @@ cp "$BASE_RULES" "$RULES"
 reset_log
 pass "dispatch agent: carried on the profile line for claude, refused elsewhere"
 
+# --- mode: normal and high resolve to a concrete model and effort -------------
+for pair in 'normal|sonnet' 'high|opus'; do
+  m=${pair%%|*}; want=${pair##*|}
+  jq --arg m "$m" '.rules[3].use = {"harness":"claude","mode":$m,"agent":"fm-reviewer"}' "$BASE_RULES" > "$RULES"
+  reset_log
+  write_response "$RESPONSE" rule_4 0.9
+  TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
+  expect_code 0 "$code" "a mode $m profile resolves"
+  assert_contains "$out" "  profile: --harness 'claude' --model '$want' --effort 'medium' --agent 'fm-reviewer'" "mode $m resolves to $want medium"
+  assert_not_contains "$out" 'haiku' "mode $m never resolves to haiku"
+done
+for bad in '{"harness":"claude","mode":"fast"}' '{"harness":"claude","mode":"normal","model":"sonnet"}' '{"harness":"claude","mode":"high","effort":"low"}' '{"harness":"codex","mode":"normal"}'; do
+  jq --argjson use "$bad" '.rules[3].use = $use' "$BASE_RULES" > "$RULES"
+  reset_log
+  TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
+  expect_code 2 "$code" "an invalid mode profile is a configuration error: $bad"
+  assert_contains "$err" 'mode must be normal or high' "mode error is actionable: $bad"
+done
+cp "$BASE_RULES" "$RULES"
+reset_log
+pass "dispatch mode: normal is sonnet medium, high is opus medium, bad modes refused"
+
 # --- rules are snapshotted and line output is injection-safe -------------------
 MUTATED_RULES="$TMP_ROOT/mutated-rules.json"
 jq '.rules[3].use = {"harness":"claude","model":"opus"}' "$BASE_RULES" > "$MUTATED_RULES"

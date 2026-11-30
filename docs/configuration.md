@@ -2221,6 +2221,7 @@ This section is the single owner of the canonical schema and its per-field seman
 | Profile `harness` | Required in every profile. |
 | Profile `model` and `effort`; rule `why` | Optional. |
 | Profile `agent` | Optional; see "Main agent" below. |
+| Profile `mode` | Optional; `normal` or `high` in place of `model` and `effort`; see "Mode" below. |
 | Top-level `preferred_provider` | Optional provider-family preference, applied after eligibility checks under `quota-array-dispatch`. |
 | Top-level `shared_quota` | Optional; see "Shared-quota opt-out" below. |
 
@@ -2232,6 +2233,15 @@ Both bootstrap and the enabled resolver reject malformed values, including null,
 Bootstrap validates this field even without a resolver key because the agent-owned intake also honors it.
 An absent field preserves the existing routing behavior.
 The [profile-array procedure](../.agents/skills/quota-array-dispatch/SKILL.md#rank-by-spendpriority) owns family preference, uncertainty, and fallback after the existing gates.
+
+**Mode**
+
+A claude profile may set `mode` instead of `model` and `effort`.
+`normal` resolves to `sonnet` at effort `medium`, and `high` resolves to `opus` at effort `medium`.
+`bin/fm-dispatch-resolve.sh` resolves the mode before it ranks candidates, so the `profile:` line carries the concrete model and effort.
+Bootstrap and the resolver report a mode other than `normal` or `high`, a mode on a non-claude harness, and a mode together with `model` or `effort` as configuration errors.
+A profile without `mode` keeps its explicit model and effort unchanged.
+Which models a rule may reach comes only from its `mode` or `model`, so a rule never reaches Haiku unless its config names it.
 
 **Main agent**
 
@@ -2247,7 +2257,7 @@ Claude Code asks "Adding a new directory" for an added directory that no saved w
 Save it once by running `claude` in that directory and accepting the trust dialog.
 The spawn never writes this trust.
 The agent file itself must be installed where Claude Code finds it; a missing agent stops the worker at start.
-A brief for such a worker is scaffolded with `bin/fm-brief.sh --agent <name>`, which replaces the [home brief include](#home-brief-include-configbrief-includemd) with one conventions line.
+A brief for such a worker is scaffolded with `bin/fm-brief.sh --agent <name>`, which replaces the [home brief include](#home-brief-include-configbrief-includemd) with one conventions line, a line telling the worker to do the work through that agent, and a line that keeps internal company data off public websites and search.
 `bin/fm-spawn.sh` refuses a spawn whose agent differs from the one its brief names.
 
 **Shared-quota opt-out**

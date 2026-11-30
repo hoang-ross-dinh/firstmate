@@ -1244,6 +1244,14 @@ crew_dispatch_validate() {
       | unique;
     # An optional main agent is a plain name and only the claude harness runs
     # one (bin/fm-dispatch-resolve.sh enforces the same rule at intake).
+    # A mode (normal or high) stands in for model and effort, claude only
+    # (bin/fm-dispatch-resolve.sh resolves it to the concrete pair).
+    def bad_modes:
+      configured_profiles
+      | map(select(has("mode")))
+      | map(select((.mode != "normal" and .mode != "high") or .harness != "claude" or has("model") or has("effort")))
+      | map("\(.harness):\(.mode)")
+      | unique;
     def bad_agents:
       configured_profiles
       | map(select(has("agent")))
@@ -1292,6 +1300,7 @@ crew_dispatch_validate() {
         | unique) as $bad_harnesses
       | if ($bad_harnesses | length) > 0 then "unverified harness: " + ($bad_harnesses | join(", "))
         elif (bad_efforts | length) > 0 then "invalid effort: " + (bad_efforts | join(", "))
+        elif (bad_modes | length) > 0 then "invalid mode (normal or high, claude harness only, never with model or effort): " + (bad_modes | join(", "))
         elif (bad_agents | length) > 0 then "invalid agent (a plain name on the claude harness only): " + (bad_agents | join(", "))
         else empty
         end

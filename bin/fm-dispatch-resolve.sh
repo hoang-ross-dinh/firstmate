@@ -370,6 +370,34 @@ cp "$RULES_PATH" "$RULES" || die "could not snapshot rules file: $RULES_PATH"
 chmod 400 "$RULES" || die "could not protect rules snapshot"
 VERIFIED_HARNESSES=$(fm_control_harnesses | jq -Rsc 'split("\n") | map(select(length > 0))')
 
+# A use profile may carry `mode` (normal = sonnet medium, high = opus medium)
+# in place of model and effort. Resolve it to the concrete pair here so the
+# quota, ranking, and printed profile below see only model and effort. A mode
+# is claude-only because both models are Claude models; it never combines with
+# an explicit model or effort. The check runs first so the normalized copy
+# never hides a conflict.
+mode_err=$(jq -r '
+  def profiles($v): if ($v | type) == "array" then $v elif ($v | type) == "object" then [$v] else [] end;
+  def mode_bad($p): ($p | type) == "object" and ($p | has("mode"))
+    and ((.mode != "normal" and .mode != "high") or .harness != "claude" or has("model") or has("effort"));
+  if type != "object" then empty
+  elif any(((.rules // [])[]? | select(type == "object") | profiles(.use)[]), profiles(.default // null)[]; mode_bad(.))
+  then "each use profile mode must be normal or high, only the claude harness may set one, and mode must not combine with model or effort"
+  else empty end
+' "$RULES" 2>/dev/null) || die "malformed rules file: $RULES_PATH (not JSON)"
+[ -z "$mode_err" ] || die "malformed rules file: $RULES_PATH - $mode_err"
+jq '
+  def norm: if type == "object" and has("mode")
+    then del(.mode) + (if .mode == "high" then {model: "opus", effort: "medium"} else {model: "sonnet", effort: "medium"} end)
+    else . end;
+  def normu: if type == "array" then map(norm) else norm end;
+  if type == "object" then
+    (if (.rules | type) == "array" then .rules |= map(if type == "object" and has("use") then .use |= normu else . end) else . end)
+    | (if has("default") then .default |= normu else . end)
+  else . end
+' "$RULES" > "$RULES.n" 2>/dev/null && chmod 600 "$RULES" && cp "$RULES.n" "$RULES" && rm -f "$RULES.n" && chmod 400 "$RULES" \
+  || die "could not resolve profile modes in rules file: $RULES_PATH"
+
 # The fields this tool consumes must be well formed; bootstrap owns the wider
 # schema diagnostic, but an intake never selects around a malformed file.
 rules_err=$(jq -r --argjson verified_harnesses "$VERIFIED_HARNESSES" --arg provider_re "$FM_QUOTA_PROVIDER_ID_RE" '

@@ -1625,6 +1625,11 @@ unsupported opencode effort is flagged^{"rules":[{"when":"opencode work","use":{
 claude profile naming an agent is accepted^{"rules":[{"when":"implementation","use":{"harness":"claude","model":"sonnet","agent":"fm-coder"}}]}^empty^
 agent on a non-claude harness is flagged^{"rules":[{"when":"implementation","use":{"harness":"codex","agent":"fm-coder"}}]}^exact^CREW_DISPATCH: invalid config/crew-dispatch.json - invalid agent (a plain name on the claude harness only): codex:fm-coder
 agent with a space is flagged^{"rules":[{"when":"implementation","use":{"harness":"claude","agent":"fm coder"}}]}^exact^CREW_DISPATCH: invalid config/crew-dispatch.json - invalid agent (a plain name on the claude harness only): claude:fm coder
+claude mode normal is accepted^{"rules":[{"when":"review","use":{"harness":"claude","mode":"normal","agent":"fm-reviewer"}}]}^empty^
+claude mode high is accepted^{"rules":[{"when":"review","use":{"harness":"claude","mode":"high"}}]}^empty^
+unknown mode is flagged^{"rules":[{"when":"review","use":{"harness":"claude","mode":"fast"}}]}^exact^CREW_DISPATCH: invalid config/crew-dispatch.json - invalid mode (normal or high, claude harness only, never with model or effort): claude:fast
+mode with model is flagged^{"rules":[{"when":"review","use":{"harness":"claude","mode":"high","model":"opus"}}]}^exact^CREW_DISPATCH: invalid config/crew-dispatch.json - invalid mode (normal or high, claude harness only, never with model or effort): claude:high
+mode on a non-claude harness is flagged^{"rules":[{"when":"review","use":{"harness":"codex","mode":"normal"}}]}^exact^CREW_DISPATCH: invalid config/crew-dispatch.json - invalid mode (normal or high, claude harness only, never with model or effort): codex:normal
 kimi model profile is accepted^{"rules":[{"when":"kimi work","use":{"harness":"kimi","model":"kimi-code/k3"}}]}^empty^
 unsupported kimi effort is flagged^{"rules":[{"when":"kimi work","use":{"harness":"kimi","model":"kimi-code/k3","effort":"high"}}]}^exact^CREW_DISPATCH: invalid config/crew-dispatch.json - invalid effort: kimi:high
 cursor model profile is accepted^{"rules":[{"when":"cursor work","use":{"harness":"cursor","model":"cursor-grok-4.5-high"}}]}^empty^

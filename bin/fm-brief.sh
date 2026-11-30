@@ -456,7 +456,9 @@ fi
 # Append the include as the last section of a ship or scout scaffold.
 append_brief_include() {
   if [ "$AGENT_SET" -eq 1 ]; then
-    printf '\n%s\n%s\n' '# Conventions' "Conventions: from your agent ($AGENT) and ~/.config/harness/agents/." >> "$BRIEF"
+    # A coder or reviewer agent does the work; the data rule holds even when a web research agent is reachable.
+    printf '\n%s\n%s\n%s\n' '# Conventions' "Conventions: from your agent ($AGENT) and ~/.config/harness/agents/. Do the coding or review through that agent." \
+      "Internal company data (code, logs, tickets, customer or shipment data) never goes to a public website, public search or paste service, even when a web research agent is available." >> "$BRIEF"
     return 0
   fi
   [ -n "$BRIEF_INCLUDE_BODY" ] || return 0
