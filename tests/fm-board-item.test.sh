@@ -653,7 +653,7 @@ test_against_the_real_publish_options_derive_the_terms_and_the_warning_stops_onc
 
 test_close_sets_done_or_release_and_clear_close_stores_an_empty_close() {
   new_recap
-  run_item LW --close done --no-publish
+  run_item LW --close "done" --no-publish
   expect_code 0 "$STATUS" "close done"
   assert_equals '"done"' "$(field .alpha.close)" "close is done"
   run_item LW --close release --no-publish
@@ -670,7 +670,7 @@ test_a_bad_close_or_a_close_conflict_exits_2_before_anything_is_written() {
   before=$(cat "$RECAP")
   run_item LW --close keep --no-publish
   expect_code 2 "$STATUS" "bad close value"
-  run_item LW --close done --clear-close --no-publish
+  run_item LW --close "done" --clear-close --no-publish
   expect_code 2 "$STATUS" "close with clear-close"
   assert_equals "$before" "$(cat "$RECAP")" "the file is unchanged"
   pass "a bad close value or a close conflict exits 2 and writes nothing"

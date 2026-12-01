@@ -304,7 +304,7 @@ while [ "$#" -gt 0 ]; do
       ANSWER_TEXT=$(cat -- "$value")
       HAVE_ANSWER=1 ;;
     --close)
-      [ "$value" = done ] || [ "$value" = release ] || fail 2 "--close must be done or release"
+      [ "$value" = "done" ] || [ "$value" = release ] || fail 2 "--close must be done or release"
       HAVE_CLOSE=1
       EDIT=$(jq -c --arg v "$value" '. + {close: $v}' <<< "$EDIT") ;;
     --on-hold)
