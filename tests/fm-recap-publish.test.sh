@@ -1355,6 +1355,27 @@ test_on_hold_is_stored_kept_cleared_and_a_bad_value_publishes_nothing() {
   pass "on_hold is stored, kept when omitted, cleared by an empty string, and a bad value publishes nothing"
 }
 
+test_close_is_stored_kept_cleared_by_an_empty_string_and_a_bad_value_publishes_nothing() {
+  local home bad
+  home=$(make_home close-publish)
+  write_collect "$home" "[$(collected a queued "Task A")]"
+  write_recap "$home" '{"a":{"close":"release"}}'
+  publish "$home" >/dev/null || fail "a publish with close failed"
+  tail -1 "$(log_of "$home")" | jq -e '.revisions.a.close == "release"' >/dev/null || fail "close was not stored"
+  write_recap "$home" '{"a":{"summary":"later"}}'
+  publish "$home" >/dev/null || fail "a publish without close failed"
+  tail -1 "$(log_of "$home")" | jq -e '.revisions.a.close == "release"' >/dev/null || fail "an omitted close did not keep its last value"
+  write_recap "$home" '{"a":{"close":""}}'
+  publish "$home" >/dev/null || fail "a publish clearing close failed"
+  tail -1 "$(log_of "$home")" | jq -e '.revisions.a.close == ""' >/dev/null || fail "an empty close did not clear the value"
+  for bad in '{"a":{"close":"keep"}}' '{"a":{"close":true}}'; do
+    printf '{"schema":"fm-recap.v1","tasks":%s}' "$bad" > "$home/recap.json"
+    publish "$home" >/dev/null 2>&1 && fail "a bad close published: $bad"
+  done
+  [ "$(wc -l < "$(log_of "$home")" | tr -d ' ')" = 3 ] || fail "a bad close wrote the log"
+  pass "close is stored, kept when omitted, cleared by an empty string, and a bad value publishes nothing"
+}
+
 test_an_on_hold_task_shows_an_on_hold_badge_and_its_event_and_an_unmarked_task_shows_none() {
   local home board out
   home=$(make_home on-hold-badge)
@@ -2895,6 +2916,7 @@ fm_test_run \
   test_the_detail_state_badge_matches_the_row_tone_and_the_theme_code_reads_as_a_recap_label \
   test_a_secondmate_home_task_with_blockers_shows_the_blocked_badge \
   test_on_hold_is_stored_kept_cleared_and_a_bad_value_publishes_nothing \
+  test_close_is_stored_kept_cleared_by_an_empty_string_and_a_bad_value_publishes_nothing \
   test_an_on_hold_task_shows_an_on_hold_badge_and_its_event_and_an_unmarked_task_shows_none \
   test_a_task_both_blocked_and_on_hold_shows_both_badges \
   test_the_on_hold_text_is_escaped_and_a_history_change_reads_as_text \

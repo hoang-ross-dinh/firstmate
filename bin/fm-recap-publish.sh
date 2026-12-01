@@ -68,7 +68,8 @@
 # secondmate home. Every field is optional. A task without an entry, or an entry
 # without a field, keeps the value from its last revision, and a new task falls
 # back to theme "misc" with an empty summary and emoji. close is "done" or
-# "release" and only matters for a task the captain answers. on_hold is a short
+# "release" and only matters for a task the captain answers. An empty string
+# clears it, because an omitted field keeps the last value. on_hold is a short
 # string naming the outside event a task waits for after the captain put it on
 # hold: a non-empty string marks the task and the board shows an "On Hold" badge
 # with that text on the row and in the detail, and an empty string clears the
@@ -380,7 +381,7 @@ validate_recap() {  # <recap.json>
           field("summary"; isstr; "must be a string"),
           field("emoji"; isstr; "must be a string"),
           field("theme"; isstr and test("^[A-Za-z0-9._-]{1,16}$"); "must be 1 to 16 letters, digits, dots, dashes, or underscores"),
-          field("close"; . == "done" or . == "release"; "must be \"done\" or \"release\""),
+          field("close"; . == "" or . == "done" or . == "release"; "must be \"done\", \"release\", or an empty string"),
           field("on_hold"; isstr and length <= 200; "must be a string of 200 characters or fewer"),
           field("answer"; type == "object"
             and (.to | isstr and test("^[A-Za-z0-9._-]{1,64}$"))

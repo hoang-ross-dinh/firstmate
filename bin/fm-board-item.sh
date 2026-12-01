@@ -78,8 +78,23 @@
 #                        combined with --answer-file. Publish sends whatever answer
 #                        the file holds, so clear it once the answer is published.
 #                        An answer already stored stays in the log and History.
+#   --close done|release Set how the item closes once the captain answers. It
+#                        matters only for an item the captain answers.
+#   --clear-close        Clear the close. It cannot be combined with --close.
+#                        It stores an empty close, because an omitted close keeps
+#                        the last published value.
+#   --on-hold <text>     Mark the item On Hold with the outside event it waits
+#                        for, at most 200 characters. An empty text clears it.
 #   --force-replace      Only with --new.
 #   --no-publish         Write the file and stop.
+#
+# Two operations take no edit flag and never publish:
+#   --show     Print the item JSON and exit. It writes nothing.
+#   --delete   Remove the item from the recap file. It is a file-only edit, so
+#              the board keeps showing a backlog task as long as the task exists,
+#              and a later publish keeps its last stored revision. The command
+#              prints that note. It cannot be combined with --new, --show, or an
+#              edit flag.
 # Drops apply before adds, so dropping and adding the same code in one call leaves
 # the added link.
 #
@@ -203,6 +218,10 @@ ADD_TERMS=0
 CLEAR_OPTIONS=0
 ADD_OPTIONS=0
 CLEAR_ANSWER=0
+CLEAR_CLOSE=0
+HAVE_CLOSE=0
+DELETE=0
+SHOW=0
 ANSWER_TO=''
 ANSWER_TEXT=''
 HAVE_ANSWER=0
@@ -231,7 +250,13 @@ while [ "$#" -gt 0 ]; do
     --clear-answer)
       CLEAR_ANSWER=1
       shift; continue ;;
-    --key|--new|--theme|--summary|--summary-file|--problem|--option|--answer-to|--answer-file|--emoji|--reply-term|--add-link|--drop-link) ;;
+    --clear-close)
+      CLEAR_CLOSE=1
+      EDIT=$(jq -c '. + {close: ""}' <<< "$EDIT")
+      shift; continue ;;
+    --delete) DELETE=1; shift; continue ;;
+    --show) SHOW=1; shift; continue ;;
+    --key|--new|--theme|--summary|--summary-file|--problem|--option|--answer-to|--answer-file|--close|--on-hold|--emoji|--reply-term|--add-link|--drop-link) ;;
     *) fail 2 "unknown argument: $flag" ;;
   esac
   [ "$#" -ge 2 ] || fail 2 "$flag needs a value"
@@ -278,6 +303,13 @@ while [ "$#" -gt 0 ]; do
       [ -f "$value" ] || fail 2 "--answer-file does not exist: $value"
       ANSWER_TEXT=$(cat -- "$value")
       HAVE_ANSWER=1 ;;
+    --close)
+      [ "$value" = done ] || [ "$value" = release ] || fail 2 "--close must be done or release"
+      HAVE_CLOSE=1
+      EDIT=$(jq -c --arg v "$value" '. + {close: $v}' <<< "$EDIT") ;;
+    --on-hold)
+      [ "$(chars "$value")" -le 200 ] || fail 2 "--on-hold must be 200 characters or fewer"
+      EDIT=$(jq -c --arg v "$value" '. + {on_hold: $v}' <<< "$EDIT") ;;
     --emoji) EDIT=$(jq -c --arg v "$value" '. + {emoji: $v}' <<< "$EDIT") ;;
     --reply-term)
       [ "$(chars "$value")" -ge 1 ] && [ "$(chars "$value")" -le 64 ] || fail 2 "--reply-term must be 1 to 64 characters"
@@ -297,6 +329,11 @@ for s in "$SEL_THEME" "$SEL_KEY" "$NEW_KEY"; do
   [ -z "$s" ] || selectors=$((selectors + 1))
 done
 [ "$selectors" -eq 1 ] || fail 2 "give exactly one of <THEME>, --key, or --new"
+[ "$CLEAR_CLOSE$HAVE_CLOSE" != 11 ] || fail 2 "--clear-close cannot be combined with --close"
+[ "$DELETE$SHOW" != 11 ] || fail 2 "--delete cannot be combined with --show"
+[ "$DELETE" -eq 0 ] && [ "$SHOW" -eq 0 ] || [ -z "$NEW_KEY" ] || fail 2 "--new cannot be combined with --delete or --show"
+[ "$DELETE" -eq 0 ] && [ "$SHOW" -eq 0 ] || { [ "$EDIT" = '{}' ] && [ "$CLEAR_ANSWER" -eq 0 ] && [ "$FORCE_REPLACE" -eq 0 ]; } \
+  || fail 2 "--delete and --show take no edit flag"
 [ "$CLEAR_TERMS$ADD_TERMS" != 11 ] || fail 2 "--clear-reply-terms cannot be combined with --reply-term"
 [ "$CLEAR_OPTIONS" -eq 0 ] || [ "$ADD_OPTIONS" -eq 0 ] || fail 2 "--clear-options cannot be combined with --option"
 # The publish writes reply_terms from options, so a hand-set term list beside them
@@ -328,7 +365,7 @@ if [ -n "$NEW_KEY" ]; then
   ! jq -e 'has("drop")' <<< "$EDIT" >/dev/null || fail 2 "--drop-link is not valid with --new"
 else
   [ "$FORCE_REPLACE" -eq 0 ] || fail 2 "--force-replace is only valid with --new"
-  [ "$EDIT" != '{}' ] || fail 2 "no edit flag given, nothing to change"
+  [ "$EDIT" != '{}' ] || [ "$DELETE" -eq 1 ] || [ "$SHOW" -eq 1 ] || fail 2 "no edit flag given, nothing to change"
 fi
 
 if [ ! -f "$RECAP" ]; then
@@ -356,6 +393,24 @@ else
   [ "$matches" -ne 0 ] || fail 1 "no item has theme $SEL_THEME in $RECAP"
   [ "$matches" -eq 1 ] || fail 1 "$matches items have theme $SEL_THEME, expected one, so pick one with --key: $(printf '%s' "$keys" | paste -sd, -)"
   KEY=$keys
+fi
+
+# --show reads and --delete removes the entry. Neither publishes: show changes
+# nothing, and a deleted entry only drops the file's override, so publish would
+# keep the last stored revision of a task that still exists in the backlog.
+if [ "$SHOW" -eq 1 ]; then
+  jq --indent 2 --arg k "$KEY" '.tasks[$k]' "$RECAP"
+  exit 0
+fi
+if [ "$DELETE" -eq 1 ]; then
+  tmp=$(mktemp "$(dirname "$RECAP")/.$(basename "$RECAP").XXXXXX") || fail 1 "cannot stage the delete"
+  trap 'rm -f -- "$tmp"' EXIT
+  cp -p "$RECAP" "$tmp"
+  jq --indent 2 --arg k "$KEY" 'del(.tasks[$k])' "$RECAP" > "$tmp" || fail 1 "cannot delete $KEY from $RECAP"
+  mv -f -- "$tmp" "$RECAP"
+  printf 'fm-board-item: deleted %s from the recap file\n' "$KEY"
+  printf 'fm-board-item: note: the board still shows a backlog task as long as the task exists, and publish keeps its last stored revision.\n'
+  exit 0
 fi
 
 # The recap file may omit links while the last published revision holds some, and

@@ -651,6 +651,97 @@ test_against_the_real_publish_options_derive_the_terms_and_the_warning_stops_onc
   pass "against the real publish options derive the reply terms, the warning stops once held, and clearing them leaves no stale term"
 }
 
+test_close_sets_done_or_release_and_clear_close_stores_an_empty_close() {
+  new_recap
+  run_item LW --close done --no-publish
+  expect_code 0 "$STATUS" "close done"
+  assert_equals '"done"' "$(field .alpha.close)" "close is done"
+  run_item LW --close release --no-publish
+  assert_equals '"release"' "$(field .alpha.close)" "close is release"
+  run_item LW --clear-close --no-publish
+  expect_code 0 "$STATUS" "clear close"
+  assert_equals '""' "$(field .alpha.close)" "an empty close is stored so publish clears the value"
+  pass "--close sets done or release and --clear-close stores an empty close"
+}
+
+test_a_bad_close_or_a_close_conflict_exits_2_before_anything_is_written() {
+  new_recap
+  local before
+  before=$(cat "$RECAP")
+  run_item LW --close keep --no-publish
+  expect_code 2 "$STATUS" "bad close value"
+  run_item LW --close done --clear-close --no-publish
+  expect_code 2 "$STATUS" "close with clear-close"
+  assert_equals "$before" "$(cat "$RECAP")" "the file is unchanged"
+  pass "a bad close value or a close conflict exits 2 and writes nothing"
+}
+
+test_on_hold_sets_clears_and_refuses_over_200_characters() {
+  new_recap
+  local before long exact
+  run_item LW --on-hold 'waiting: first review feedback' --no-publish
+  expect_code 0 "$STATUS" "on-hold text"
+  assert_equals '"waiting: first review feedback"' "$(field .alpha.on_hold)" "the on-hold text is set"
+  run_item LW --on-hold '' --no-publish
+  expect_code 0 "$STATUS" "empty on-hold"
+  assert_equals '""' "$(field .alpha.on_hold)" "an empty text is stored so publish clears the mark"
+  exact=$(printf 'x%.0s' $(seq 1 200))
+  run_item LW --on-hold "$exact" --no-publish
+  expect_code 0 "$STATUS" "on-hold of exactly 200 characters"
+  before=$(cat "$RECAP")
+  long=$(printf 'x%.0s' $(seq 1 201))
+  run_item LW --on-hold "$long" --no-publish
+  expect_code 2 "$STATUS" "on-hold over 200 characters"
+  assert_equals "$before" "$(cat "$RECAP")" "the file is unchanged"
+  pass "--on-hold sets, clears with an empty text, and refuses over 200 characters"
+}
+
+test_delete_removes_the_item_from_the_file_prints_the_note_and_never_publishes() {
+  new_recap
+  run_item LW --delete
+  expect_code 0 "$STATUS" "delete"
+  assert_equals 'null' "$(field .alpha)" "the item is gone"
+  assert_equals '"beta old"' "$(field .beta.summary)" "other items stay"
+  assert_contains "$(cat "$OUT" "$ERR")" "backlog task" "the note about the board is printed"
+  assert_equals '' "$(publish_calls)" "delete does not publish"
+  run_item --key nope --delete
+  expect_code 1 "$STATUS" "delete of an unknown key"
+  pass "--delete removes the item from the file, prints the note, and never publishes"
+}
+
+test_delete_is_refused_with_new_show_or_an_edit_flag_and_writes_nothing() {
+  new_recap
+  local before
+  before=$(cat "$RECAP")
+  run_item --new fresh --theme LW --delete
+  expect_code 2 "$STATUS" "delete with new"
+  run_item LW --delete --show
+  expect_code 2 "$STATUS" "delete with show"
+  run_item LW --delete --summary x
+  expect_code 2 "$STATUS" "delete with an edit flag"
+  run_item --new fresh --theme LW --show
+  expect_code 2 "$STATUS" "show with new"
+  assert_equals "$before" "$(cat "$RECAP")" "the file is unchanged"
+  assert_equals '' "$(cat "$STUB_LOG")" "nothing was published or read"
+  pass "--delete is refused with --new, --show, or an edit flag, and writes nothing"
+}
+
+test_show_prints_the_item_json_and_writes_and_publishes_nothing() {
+  new_recap
+  local before
+  before=$(cat "$RECAP")
+  run_item LW --show
+  expect_code 0 "$STATUS" "show"
+  assert_equals "$(jq -c '.tasks.alpha' "$RECAP")" "$(jq -c . "$OUT")" "the item JSON is printed"
+  run_item --key beta --show
+  assert_equals '"beta old"' "$(jq -c .summary "$OUT")" "show by key"
+  assert_equals "$before" "$(cat "$RECAP")" "the file is unchanged"
+  assert_equals '' "$(cat "$STUB_LOG")" "show never calls publish"
+  run_item LW --show --summary x
+  expect_code 2 "$STATUS" "show with an edit flag"
+  pass "--show prints the item JSON and writes and publishes nothing"
+}
+
 fm_test_run \
   test_a_one_match_edit_replaces_summary_and_emoji_and_publishes_once \
   test_no_match_exits_nonzero_names_the_theme_and_writes_nothing \
@@ -682,4 +773,10 @@ fm_test_run \
   test_option_given_once_or_more_replaces_the_whole_list_and_clear_options_empties_it \
   test_a_bad_option_or_a_conflicting_flag_exits_2_before_anything_is_written \
   test_an_ask_that_is_not_held_warns_on_stderr_and_a_held_or_finished_one_does_not \
-  test_against_the_real_publish_options_derive_the_terms_and_the_warning_stops_once_held
+  test_against_the_real_publish_options_derive_the_terms_and_the_warning_stops_once_held \
+  test_close_sets_done_or_release_and_clear_close_stores_an_empty_close \
+  test_a_bad_close_or_a_close_conflict_exits_2_before_anything_is_written \
+  test_on_hold_sets_clears_and_refuses_over_200_characters \
+  test_delete_removes_the_item_from_the_file_prints_the_note_and_never_publishes \
+  test_delete_is_refused_with_new_show_or_an_edit_flag_and_writes_nothing \
+  test_show_prints_the_item_json_and_writes_and_publishes_nothing
