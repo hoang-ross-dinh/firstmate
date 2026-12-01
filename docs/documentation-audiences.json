@@ -838,6 +838,34 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "openspec/changes/archive/2026-12-01-board-item-script/design.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-01-board-item-script/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-01-board-item-script/specs/board-item-script/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-01-board-item-script/specs/recap-write-guard/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-01-board-item-script/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/board-item-script/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/recap-write-guard/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "openspec/specs/board-publish-reminder/spec.md",
       "audience": "maintainer-architecture"
     },
