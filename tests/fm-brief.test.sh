@@ -1713,6 +1713,12 @@ test_crewmate_scaffolds_forbid_pool_administration() {
     || fail "scout brief leading-cd rule is missing or differs from the ship brief"
   assert_grep "every sub-agent you launch" "$brief" "scout brief did not pass the leading-cd rule to sub-agents"
 
+  # The lint rule rides the same shared string, so both scaffolds carry it.
+  assert_grep "never start a second \`bin/fm-lint.sh\` while one is still running" \
+    "$home/data/brief-pool-no-mistakes/brief.md" "ship brief lost the single-lint rule"
+  assert_grep "never start a second \`bin/fm-lint.sh\` while one is still running" \
+    "$brief" "scout brief lost the single-lint rule"
+
   # The daemon half of the rule survived the fold.
   assert_grep "no-mistakes" "$brief" "scout brief lost the shared no-mistakes daemon rule"
   # shellcheck disable=SC2016 # Literal backticks and braces must remain unexpanded.
