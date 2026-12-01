@@ -246,6 +246,8 @@ test_canonical_partitions_preserve_full_lint() {
 #   FM_TEST_GIT_BRANCH           branch name for `rev-parse --abbrev-ref HEAD`
 #   FM_TEST_GIT_HAS_ORIGIN_MAIN  1 (default) or 0
 #   FM_TEST_GIT_HAS_MAIN         1 (default) or 0
+#   FM_TEST_GIT_HAS_RELEASE      0 (default) or 1: release/x resolves
+#   FM_TEST_GIT_LOG              path that records every git invocation
 #   FM_TEST_GIT_MERGE_BASE_OK    1 (default) or 0
 #   FM_TEST_GIT_MERGE_BASE       merge-base value to print when OK
 #   FM_TEST_GIT_DIFF_FILE        path to a file of NUL-separated changed paths
@@ -258,7 +260,11 @@ fm_lint_stub_git() {
   local fakebin=$1
   cat > "$fakebin/git" <<'SH'
 #!/usr/bin/env bash
+[ -z "${FM_TEST_GIT_LOG:-}" ] || printf '%s\n' "$*" >> "$FM_TEST_GIT_LOG"
 case "$*" in
+  "rev-parse --verify -q release/x")
+    [ "${FM_TEST_GIT_HAS_RELEASE:-0}" = 1 ] && exit 0 || exit 1
+    ;;
   "rev-parse --is-inside-work-tree")
     [ "${FM_TEST_GIT_INSIDE_WORKTREE:-1}" = 1 ] || exit 1
     printf 'true\n'
@@ -720,6 +726,110 @@ test_changed_mode_drops_external_sources_and_excludes_cross_file_codes() {
   assert_grep $'source_followed_directives\t0' "$telemetry" \
     "telemetry reported followed sources in no-external-sources mode"
   pass "fm-lint.sh changed mode drops source following and excludes cross-file codes"
+}
+
+# fm_lint_base_setup <name>: stubbed git and ShellCheck for the base-ref tests;
+# sets TMP, FAKEBIN, GITLOG and a one-file diff.
+fm_lint_base_setup() {
+  TMP=$(fm_test_tmproot "$1")
+  FAKEBIN=$(fm_fakebin "$TMP")
+  fm_lint_stub_git "$FAKEBIN"
+  fm_lint_stub_shellcheck "$FAKEBIN" "$TMP/shellcheck.log"
+  GITLOG="$TMP/git.log"
+  : > "$GITLOG"
+  fm_lint_write_diff_file "$TMP/diff.nul" bin/fm-on.sh
+}
+
+test_local_run_diffs_against_local_main() {
+  local out
+  fm_lint_base_setup fm-lint-base-local
+  out=$(PATH="$FAKEBIN:$PATH" GITHUB_ACTIONS='' CI='' FM_LINT_JOBS=1 FM_LINT_BASE='' \
+    FM_TEST_GIT_BRANCH=feature FM_TEST_GIT_DIFF_FILE="$TMP/diff.nul" \
+    FM_TEST_GIT_LOG="$GITLOG" "$LINT" 2>&1) || fail "local base lint failed"$'\n'"$out"
+  grep -qx 'merge-base main HEAD' "$GITLOG" \
+    || fail "local run did not take its merge-base from local main"$'\n'"$(cat "$GITLOG")"
+  pass "fm-lint.sh local run takes its merge-base from local main"
+}
+
+test_ci_run_keeps_origin_main_base() {
+  local out
+  fm_lint_base_setup fm-lint-base-ci
+  out=$(PATH="$FAKEBIN:$PATH" GITHUB_ACTIONS=true FM_LINT_JOBS=1 FM_LINT_BASE='' \
+    FM_TEST_GIT_BRANCH=feature FM_TEST_GIT_DIFF_FILE="$TMP/diff.nul" \
+    FM_TEST_GIT_LOG="$GITLOG" "$LINT" --changed 2>&1) || fail "CI base lint failed"$'\n'"$out"
+  grep -qx 'merge-base origin/main HEAD' "$GITLOG" \
+    || fail "CI run did not keep origin/main as its base"$'\n'"$(cat "$GITLOG")"
+  pass "fm-lint.sh CI run keeps origin/main as its base"
+}
+
+test_lint_base_override_names_the_base() {
+  local out rc=0
+  fm_lint_base_setup fm-lint-base-override
+  out=$(PATH="$FAKEBIN:$PATH" GITHUB_ACTIONS='' CI='' FM_LINT_JOBS=1 FM_LINT_BASE=release/x \
+    FM_TEST_GIT_HAS_RELEASE=1 FM_TEST_GIT_BRANCH=feature FM_TEST_GIT_DIFF_FILE="$TMP/diff.nul" \
+    FM_TEST_GIT_LOG="$GITLOG" "$LINT" 2>&1) || fail "FM_LINT_BASE lint failed"$'\n'"$out"
+  grep -qx 'merge-base release/x HEAD' "$GITLOG" \
+    || fail "FM_LINT_BASE was not used as the merge-base ref"$'\n'"$(cat "$GITLOG")"
+  out=$(PATH="$FAKEBIN:$PATH" GITHUB_ACTIONS='' CI='' FM_LINT_JOBS=1 FM_LINT_BASE=release/x \
+    FM_TEST_GIT_HAS_RELEASE=0 FM_TEST_GIT_BRANCH=feature FM_TEST_GIT_DIFF_FILE="$TMP/diff.nul" \
+    "$LINT" 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "unresolvable FM_LINT_BASE exited $rc, want 2"$'\n'"$out"
+  printf '%s' "$out" | grep -q 'FM_LINT_BASE=release/x does not resolve' \
+    || fail "unresolvable FM_LINT_BASE gave no clear message"$'\n'"$out"
+  pass "fm-lint.sh FM_LINT_BASE names the base and an unresolvable value exits 2"
+}
+
+test_second_run_refuses_while_a_lint_is_active() {
+  local out rc=0 lock holder
+  fm_lint_base_setup fm-lint-lock-live
+  lock="$TMP/lock"
+  sleep 30 &
+  holder=$!
+  mkdir "$lock" && printf '%s\n' "$holder" > "$lock/pid"
+  out=$(PATH="$FAKEBIN:$PATH" GITHUB_ACTIONS='' CI='' FM_LINT_JOBS=1 FM_LINT_LOCK_DIR="$lock" \
+    FM_TEST_GIT_BRANCH=feature FM_TEST_GIT_DIFF_FILE="$TMP/diff.nul" "$LINT" 2>&1) || rc=$?
+  kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null || true
+  [ "$rc" -eq 75 ] || fail "second lint exited $rc, want 75"$'\n'"$out"
+  printf '%s' "$out" | grep -q "another lint run (pid $holder) is active" \
+    || fail "second lint gave no clear refusal"$'\n'"$out"
+  [ ! -s "$TMP/shellcheck.log" ] || fail "refused lint still ran ShellCheck"
+  [ -d "$lock" ] || fail "refused lint removed the active run's lock"
+  pass "fm-lint.sh refuses a second run while one is active"
+}
+
+test_dead_owner_lock_is_taken_over_and_released() {
+  local out lock dead
+  fm_lint_base_setup fm-lint-lock-stale
+  lock="$TMP/lock"
+  sleep 0 & dead=$!
+  wait "$dead" 2>/dev/null || true
+  mkdir "$lock" && printf '%s\n' "$dead" > "$lock/pid"
+  out=$(PATH="$FAKEBIN:$PATH" GITHUB_ACTIONS='' CI='' FM_LINT_JOBS=1 FM_LINT_LOCK_DIR="$lock" \
+    FM_TEST_GIT_BRANCH=feature FM_TEST_GIT_DIFF_FILE="$TMP/diff.nul" "$LINT" 2>&1) \
+    || fail "lint did not take over a dead owner's lock"$'\n'"$out"
+  [ ! -e "$lock" ] || fail "lint left its lock behind after a normal run"
+  pass "fm-lint.sh takes over a dead owner's lock and releases it on exit"
+}
+
+test_lock_is_released_on_signal() {
+  local lock pid i
+  fm_lint_base_setup fm-lint-lock-signal
+  lock="$TMP/lock"
+  cat > "$FAKEBIN/shellcheck" <<'SH'
+#!/usr/bin/env bash
+[ "${1:-}" != --version ] || { printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'; exit 0; }
+sleep 30
+SH
+  chmod +x "$FAKEBIN/shellcheck"
+  PATH="$FAKEBIN:$PATH" GITHUB_ACTIONS='' CI='' FM_LINT_JOBS=1 FM_LINT_LOCK_DIR="$lock" \
+    FM_TEST_GIT_BRANCH=feature FM_TEST_GIT_DIFF_FILE="$TMP/diff.nul" "$LINT" >"$TMP/signal.out" 2>&1 </dev/null &
+  pid=$!
+  # The stubbed git makes the changed-file source scan slow, so wait generously.
+  for i in $(seq 1 600); do [ -d "$lock" ] && break; sleep 0.1; done
+  [ -d "$lock" ] || fail "running lint never took its lock"$'\n'"$(cat "$TMP/signal.out")"
+  kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true
+  [ ! -e "$lock" ] || fail "lint left its lock behind after SIGTERM"
+  pass "fm-lint.sh releases its lock on SIGTERM"
 }
 
 test_changed_mode_invokes_shellcheck_once_per_root() {
@@ -2316,6 +2426,12 @@ test_zero_changed_files_exits_clean
 test_list_files_respects_changed_mode
 test_changed_mode_drops_external_sources_and_excludes_cross_file_codes
 test_changed_mode_invokes_shellcheck_once_per_root
+test_local_run_diffs_against_local_main
+test_ci_run_keeps_origin_main_base
+test_lint_base_override_names_the_base
+test_second_run_refuses_while_a_lint_is_active
+test_dead_owner_lock_is_taken_over_and_released
+test_lock_is_released_on_signal
 test_ci_keeps_external_sources_without_local_exclusions
 test_main_branch_keeps_external_sources
 test_merge_base_less_keeps_external_sources

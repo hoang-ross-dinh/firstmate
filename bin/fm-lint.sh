@@ -50,6 +50,20 @@
 # invocations in the core bin/ and bin/backends/ scripts so every configured
 # backlog backend follows the same tasks-axi lifecycle path.
 #
+# Local base selection: a local run diffs against local main, falling back to
+# origin/main (CI keeps origin/main first), so a main that is ahead of upstream
+# does not pull its own commits into the file set. FM_LINT_BASE=<rev> names the
+# base explicitly, for a branch cut from something other than main, and wins
+# in changed-file selection. An unresolvable FM_LINT_BASE exits 2.
+#
+# Single-run guard: one lint run per checkout. The run takes a lock directory
+# (fm-lint.lock under the git dir, else a temp dir keyed to the checkout) that
+# records its pid. A second run refuses with exit 75 while that pid lives,
+# takes over a dead owner's lock, and the lock is released on exit and on
+# HUP/INT/TERM. FM_LINT_LOCK_DIR overrides the lock path (tests use it to
+# keep parallel scripts apart). --help, --list-files, --required-version and
+# the internal workers never take the lock.
+#
 # Lint defaults to two concurrency-limited workers over two stable logical
 # shards, and each worker runs ONE canonical root per ShellCheck process, so a
 # run holds at most JOBS concurrent ShellCheck processes. Diagnostics replay
@@ -821,19 +835,30 @@ if [ "$FAST" -eq 1 ] && { [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true
   exit 2
 fi
 
-# fm_lint_changed_base_ref prints the ref to diff the working branch against:
-# the local origin/main tracking ref when present, else local main. Returns
-# nonzero when neither is resolvable, which the caller treats as "no
+# fm_lint_changed_base_ref prints the ref to diff the working branch against.
+# FM_LINT_BASE, when set, names the base explicitly and wins everywhere (it
+# must resolve, else the run exits 2). Otherwise CI keeps origin/main first, and
+# a local run prefers local main: local main may carry commits origin/main
+# lacks, and diffing against origin/main would then select every one of them.
+# Returns nonzero when no base resolves, which the caller treats as "no
 # merge-base found" and falls back to a full lint.
 fm_lint_changed_base_ref() {
-  if git rev-parse --verify -q origin/main >/dev/null 2>&1; then
-    printf 'origin/main\n'
+  local ref
+  if [ -n "${FM_LINT_BASE:-}" ]; then
+    printf '%s\n' "$FM_LINT_BASE"
     return 0
   fi
-  if git rev-parse --verify -q main >/dev/null 2>&1; then
-    printf 'main\n'
-    return 0
+  if [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; then
+    set -- origin/main main
+  else
+    set -- main origin/main
   fi
+  for ref in "$@"; do
+    if git rev-parse --verify -q "$ref" >/dev/null 2>&1; then
+      printf '%s\n' "$ref"
+      return 0
+    fi
+  done
   return 1
 }
 
@@ -986,6 +1011,12 @@ else
     want_changed=1
   fi
   if [ "$want_changed" -eq 1 ]; then
+    # Checked here, not inside the helper: the helper runs in a command
+    # substitution, where an exit would not stop the run.
+    if [ -n "${FM_LINT_BASE:-}" ] && ! git rev-parse --verify -q "$FM_LINT_BASE" >/dev/null 2>&1; then
+      printf 'fm-lint.sh: FM_LINT_BASE=%s does not resolve to a git revision.\n' "$FM_LINT_BASE" >&2
+      exit 2
+    fi
     base_ref=$(fm_lint_changed_base_ref) || base_ref=
     [ -z "$base_ref" ] || merge_base=$(git merge-base "$base_ref" HEAD 2>/dev/null) || merge_base=
     if [ -n "$merge_base" ]; then
@@ -1194,6 +1225,49 @@ if [ -n "$PARTITION" ]; then
   PROGRESS=1
 fi
 
+# Single-run guard: one lint per checkout. A second run refuses instead of
+# stacking ShellCheck processes (a full-dataflow root can peak near 11 GB).
+# The lock is a directory holding the owner pid; a dead owner's lock is taken
+# over, so a killed run never blocks the checkout.
+LOCK_DIR=
+fm_lint_lock_path() {
+  local gitdir
+  if [ -n "${FM_LINT_LOCK_DIR:-}" ]; then
+    printf '%s\n' "$FM_LINT_LOCK_DIR"
+    return 0
+  fi
+  gitdir=$(git rev-parse --absolute-git-dir 2>/dev/null) || gitdir=
+  if [ -d "$gitdir" ]; then
+    printf '%s/fm-lint.lock\n' "$gitdir"
+  else
+    printf '%s/fm-lint-lock.%s\n' "${TMPDIR:-/tmp}" "$(printf '%s' "$ROOT" | cksum | cut -d' ' -f1)"
+  fi
+}
+fm_lint_lock_acquire() {
+  local dir=$1 owner attempt
+  for attempt in 1 2 3; do
+    if mkdir "$dir" 2>/dev/null; then
+      printf '%s\n' "$$" > "$dir/pid"
+      LOCK_DIR=$dir
+      return 0
+    fi
+    owner=$(cat "$dir/pid" 2>/dev/null) || owner=
+    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+      printf 'fm-lint.sh: another lint run (pid %s) is active in this checkout; wait for it to finish.\n' "$owner" >&2
+      return 1
+    fi
+    # Stale lock (dead owner, or a creator that has not written its pid yet).
+    [ -n "$owner" ] || sleep 1
+    owner=$(cat "$dir/pid" 2>/dev/null) || owner=
+    if [ -z "$owner" ] || ! kill -0 "$owner" 2>/dev/null; then
+      rm -rf "$dir"
+    fi
+  done
+  printf 'fm-lint.sh: could not take the lint lock at %s.\n' "$dir" >&2
+  return 1
+}
+fm_lint_lock_acquire "$(fm_lint_lock_path)" || exit 75
+
 TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/fm-lint.XXXXXX") || exit 1
 ACTIVE_PIDS=()
 # shellcheck disable=SC2329 # Registered by the EXIT and signal traps below.
@@ -1213,6 +1287,7 @@ fm_lint_cleanup() {
     [ -n "$pid" ] && wait "$pid" 2>/dev/null || true
   done
   rm -rf "$TMP_ROOT"
+  [ -z "$LOCK_DIR" ] || rm -rf "$LOCK_DIR"
 }
 trap fm_lint_cleanup EXIT
 trap 'exit 129' HUP
