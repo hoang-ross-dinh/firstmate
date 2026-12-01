@@ -934,6 +934,26 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "openspec/specs/lint-run/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-01-lint-local-base/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-01-lint-local-base/specs/crew-briefs/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-01-lint-local-base/specs/lint-run/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-01-lint-local-base/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "openspec/changes/archive/2026-11-30-crew-dispatch-mode/proposal.md",
       "audience": "maintainer-architecture"
     },

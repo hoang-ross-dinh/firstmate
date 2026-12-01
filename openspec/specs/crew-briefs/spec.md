@@ -86,3 +86,10 @@ The spawn SHALL NOT write to any location it checks.
 #### Scenario: No agent
 - **WHEN** the spawn launches a Claude worker with no agent
 - **THEN** the spawn does not look for an agent definition
+
+### Requirement: Single-lint rule
+WHEN `fm-brief.sh` scaffolds a ship or scout brief, the rules SHALL tell the worker to lint only its own changed files and never to start a second `bin/fm-lint.sh` while one is still running.
+
+#### Scenario: Ship and scout briefs
+- **WHEN** firstmate scaffolds a ship brief or a scout brief
+- **THEN** both carry the single-lint rule
