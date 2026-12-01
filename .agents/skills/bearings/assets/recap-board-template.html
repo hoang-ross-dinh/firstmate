@@ -321,6 +321,11 @@ a { color: inherit; text-decoration: none; }
   function badge(tone, text) { return el("span", "fm-badge fm-badge--" + tone, text); }
   function stateTone(state) { return state === "done" ? "neutral" : state === "in_flight" ? "online" : "info"; }
   function clear(n) { n.textContent = ""; return n; }
+  /* WHY: the emoji is free-form first-mate text with no tie to the backlog state, so a done mark can sit on a task that is still open. The state the badge shows is the truth: strip only the done marks (check mark, heavy check mark, ballot box with check) from an open task and keep every other emoji, such as the priority marks. */
+  function shownEmoji(rev) {
+    var e = rev.emoji || "";
+    return rev.state === "done" ? e : e.replace(/[\u2705\u2714\u2611]\uFE0F?/g, "");
+  }
   function link(href, text) {
     var a = el("a", "", text);
     if (typeof href === "string" && href.indexOf("https://") === 0) {
@@ -732,7 +737,7 @@ a { color: inherit; text-decoration: none; }
   function taskRow(r) {
     var row = el("button", "rb-row");
     row.type = "button"; row.setAttribute("data-task", r.task.key);
-    row.appendChild(el("span", "rb-row__emoji", r.rev.emoji || ""));
+    row.appendChild(el("span", "rb-row__emoji", shownEmoji(r.rev)));
     var main = el("div", "");
     main.appendChild(el("div", "rb-row__title", r.rev.title));
     /* WHY: a long summary made the row taller than the screen. Only the summary is clamped, since the blocked-by and On Hold lines are short and the filter and detail panel read the full text from data, not this DOM. */
@@ -1126,7 +1131,7 @@ a { color: inherit; text-decoration: none; }
     drafts = [];
     var rev = asOf(task, st.iter) || task.revisions[0];
     var head = el("div", "rb-drawer__head");
-    head.appendChild(el("h3", "", (rev.emoji ? rev.emoji + " " : "") + rev.title));
+    head.appendChild(el("h3", "", (shownEmoji(rev) ? shownEmoji(rev) + " " : "") + rev.title));
     var close = el("button", "fm-btn fm-btn--sm fm-btn--gold", "Close");
     close.type = "button"; close.setAttribute("data-close", "1");
     close.addEventListener("click", closeTask);

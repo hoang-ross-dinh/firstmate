@@ -856,6 +856,29 @@ test_a_long_row_summary_is_clamped_while_the_full_text_stays_in_the_detail_panel
   pass "a long row summary is clamped, and the filter and detail panel keep the full text"
 }
 
+test_an_open_task_never_shows_a_done_emoji_but_keeps_other_marks() {
+  local home board out
+  home=$(make_home done-emoji)
+  {
+    entry 1 '["a","b","c","d"]' "{
+      \"a\": $(rev a queued "Open alpha" '{"emoji":"\u2705"}'),
+      \"b\": $(rev b done "Done beta" '{"emoji":"\u2705"}'),
+      \"c\": $(rev c in_flight "Open gamma" '{"emoji":"\ud83d\udd34"}'),
+      \"d\": $(rev d queued "Open delta" '{"emoji":"\ud83d\udfe1\u2714\ufe0f"}')}"
+  } > "$(log_of "$home")"
+  board=$(refresh_board "$home")
+  out=$(render "$board" '[]')
+  printf '%s' "$out" | jq -e '[.nodes[] | select(.cls == "rb-row__emoji") | .text] | sort == ["","\u2705","\ud83d\udd34","\ud83d\udfe1"]' >/dev/null \
+    || fail "the row emojis were wrong: $(printf '%s' "$out" | jq -c '[.nodes[] | select(.cls == "rb-row__emoji") | .text]')"
+  out=$(render "$board" '[{"click":{"attr":"data-task","value":"a"}}]')
+  printf '%s' "$out" | jq -e '[.nodes[] | select(.text == "Open alpha")] | length >= 1' >/dev/null \
+    || fail "the detail heading of an open task carried a done emoji"
+  out=$(render "$board" '[{"click":{"attr":"data-task","value":"b"}}]')
+  printf '%s' "$out" | jq -e '[.nodes[] | select(.text == "\u2705 Done beta")] | length >= 1' >/dev/null \
+    || fail "the detail heading of a done task lost its done emoji"
+  pass "an open task shows no done emoji on its row or in its detail, and a done task and other emojis are kept"
+}
+
 test_each_button_counts_its_matching_tasks_only_while_the_box_has_text() {
   local home board out
   home=$(make_home search-counts)
@@ -2893,6 +2916,7 @@ fm_test_run \
   test_the_filter_box_matches_title_summary_problem_theme_and_every_link_field_ignoring_case \
   test_the_filter_box_needs_every_word_and_filters_only_inside_the_active_button \
   test_a_long_row_summary_is_clamped_while_the_full_text_stays_in_the_detail_panel_and_the_filter \
+  test_an_open_task_never_shows_a_done_emoji_but_keeps_other_marks \
   test_each_button_counts_its_matching_tasks_only_while_the_box_has_text \
   test_escape_or_the_clear_button_clears_the_text_and_restores_the_rows \
   test_the_filter_text_survives_a_reload_like_the_button_choice \
