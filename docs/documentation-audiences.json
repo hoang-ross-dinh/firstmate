@@ -838,6 +838,22 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "openspec/changes/archive/2026-12-01-board-open-task-done-emoji/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-01-board-open-task-done-emoji/specs/recap-board-done-emoji/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-01-board-open-task-done-emoji/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/recap-board-done-emoji/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "openspec/changes/archive/2026-12-01-board-item-script/design.md",
       "audience": "maintainer-architecture"
     },
