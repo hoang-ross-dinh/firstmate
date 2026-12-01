@@ -42,7 +42,7 @@
 # THE RECAP FILE. <recap.json> is optional for publish. Without it, publish reads
 # $DATA/recap.json, the gitignored data/ directory of the firstmate home, which
 # survives a reboot where a file under /tmp does not. An explicit path wins, and
-# bin/fm-recap-item.sh uses the same default. restore writes the recap file from
+# bin/fm-board-item.sh uses the same default. restore writes the recap file from
 # the log: for each task in the newest iteration it takes the last stored revision
 # and keeps the first mate fields of that revision (summary, problem, options,
 # emoji, theme, reply_terms, close, on_hold, links). It refuses to replace a non-empty file
@@ -102,7 +102,7 @@
 # option with no means. An empty list clears the options. While options is
 # non-empty, compose writes reply_terms from options[].term, so the two lists
 # cannot drift and options wins over a reply_terms sent beside it. Clearing the
-# options keeps a reply_terms sent beside the empty list, which bin/fm-recap-item.sh
+# options keeps a reply_terms sent beside the empty list, which bin/fm-board-item.sh
 # sets to match. Both fields keep their last value when omitted, and a task with
 # neither stores neither.
 # A rejected publish prints one line per problem, each naming the task key and the

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Behavior tests for bin/fm-recap-item.sh: finding an item by theme, the field
+# Behavior tests for bin/fm-board-item.sh: finding an item by theme, the field
 # and link edits, the atomic rewrite, and the publish hand-off. Publish is a stub
 # through FM_RECAP_PUBLISH_BIN, so no test touches a board, a Lavish session, or
 # an iteration log. All data is synthetic.
@@ -9,8 +9,8 @@ set -u
 # shellcheck disable=SC1091
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-ITEM="$ROOT/bin/fm-recap-item.sh"
-TMP_ROOT=$(fm_test_tmproot fm-recap-item)
+ITEM="$ROOT/bin/fm-board-item.sh"
+TMP_ROOT=$(fm_test_tmproot fm-board-item)
 
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
 
@@ -473,7 +473,7 @@ test_against_the_real_publish_the_default_file_is_the_one_publish_reads() {
     held: false, hold_kind: "", hold_until: "", hold_reason: "", blockers: "", pr_url: "", issue_url: "", note: "", waiting: false}],
     warnings: []}' > "$e2e/home/collect.json"
   jq -c -n '{schema: "fm-recap.v1", tasks: {}}' > "$e2e/home/data/recap.json"
-  out=$(FM_HOME="$e2e/home" FM_RECAP_COLLECT_FILE="$e2e/home/collect.json" "$e2e/bin/fm-recap-item.sh" \
+  out=$(FM_HOME="$e2e/home" FM_RECAP_COLLECT_FILE="$e2e/home/collect.json" "$e2e/bin/fm-board-item.sh" \
     --new t1 --theme LW --summary 'The first summary states what, why and the ask.' 2>&1) || fail "item without a path failed: $out"
   assert_contains "$out" "changed: LW" "the edit of the default file reaches the board"
   assert_equals '"The first summary states what, why and the ask."' "$(jq -c .tasks.t1.summary "$e2e/home/data/recap.json")" "the home data file holds the edit"
@@ -495,7 +495,7 @@ test_against_the_real_publish_a_non_task_key_is_reported_and_a_task_key_is_not()
   jq -c -n '{schema: "fm-recap.v1", tasks: {}}' > "$e2e/recap.json"
   e2e_item() {
     status=0
-    FM_HOME="$e2e/home" FM_RECAP_COLLECT_FILE="$e2e/home/collect.json" "$e2e/bin/fm-recap-item.sh" "$e2e/recap.json" "$@" \
+    FM_HOME="$e2e/home" FM_RECAP_COLLECT_FILE="$e2e/home/collect.json" "$e2e/bin/fm-board-item.sh" "$e2e/recap.json" "$@" \
       > "$e2e/out.txt" 2> "$e2e/err.txt" || status=$?
     out=$(cat "$e2e/out.txt")
     err=$(cat "$e2e/err.txt")
@@ -624,7 +624,7 @@ test_against_the_real_publish_options_derive_the_terms_and_the_warning_stops_onc
   }
   e2e_item() {
     status=0
-    FM_HOME="$e2e/home" FM_RECAP_COLLECT_FILE="$e2e/home/collect.json" "$e2e/bin/fm-recap-item.sh" "$e2e/recap.json" "$@" \
+    FM_HOME="$e2e/home" FM_RECAP_COLLECT_FILE="$e2e/home/collect.json" "$e2e/bin/fm-board-item.sh" "$e2e/recap.json" "$@" \
       > "$e2e/out.txt" 2> "$e2e/err.txt" || status=$?
     out=$(cat "$e2e/out.txt")
     err=$(cat "$e2e/err.txt")

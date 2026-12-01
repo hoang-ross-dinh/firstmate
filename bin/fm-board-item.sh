@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# fm-recap-item.sh - edit or create one item of an fm-recap.v1 file, then publish
+# fm-board-item.sh - edit or create one item of an fm-recap.v1 file, then publish
 # the Fleet Recap board.
 #
 # The first mate updates the live board by changing one item and publishing. This
@@ -8,9 +8,9 @@
 # bin/fm-recap-publish.sh.
 #
 # Usage:
-#   fm-recap-item.sh [<recap.json>] <THEME>      [edit flags]
-#   fm-recap-item.sh [<recap.json>] --key <key>  [edit flags]
-#   fm-recap-item.sh [<recap.json>] --new <key> --theme <T> [item flags]
+#   fm-board-item.sh [<recap.json>] <THEME>      [edit flags]
+#   fm-board-item.sh [<recap.json>] --key <key>  [edit flags]
+#   fm-board-item.sh [<recap.json>] --new <key> --theme <T> [item flags]
 #
 # The recap file. A first argument that holds a slash or ends in ".json" is the
 # recap path and wins. Any other first argument is not a path, so the command uses
@@ -131,7 +131,7 @@ usage() {
 fail() {  # <exit-code> <message>
   local code=$1
   shift
-  printf 'fm-recap-item: %s\n' "$*" >&2
+  printf 'fm-board-item: %s\n' "$*" >&2
   exit "$code"
 }
 
@@ -397,7 +397,7 @@ jq -e --arg s "$RECAP_SCHEMA" --arg k "$KEY" '.schema == $s and (.tasks[$k] | ty
   || fail 1 "the edit produced an invalid recap file"
 mv -f -- "$tmp" "$RECAP"
 THEME=$(jq -r --arg k "$KEY" '.tasks[$k].theme // "misc"' "$RECAP")
-printf 'fm-recap-item: %s %s (theme %s)\n' "$([ "$IS_NEW" -eq 1 ] && echo created || echo edited)" "$KEY" "$THEME"
+printf 'fm-board-item: %s %s (theme %s)\n' "$([ "$IS_NEW" -eq 1 ] && echo created || echo edited)" "$KEY" "$THEME"
 
 [ "$PUBLISH_AFTER" -eq 1 ] || exit 0
 
@@ -421,10 +421,10 @@ log=$("$PUBLISH" read 2>/dev/null || true)
 entry=$(jq -c --argjson n "$iteration" '[.[] | select(.seq == $n)] | first // empty' <<< "$log" 2>/dev/null || true)
 if [ -n "$entry" ]; then
   if ! jq -e --arg k "$KEY" '.tasks | index($k)' <<< "$entry" >/dev/null; then
-    printf 'fm-recap-item: warning: item key %s is not a task in the backlog collection, so publish ignored it and the board shows no change.\n' "$KEY" >&2
+    printf 'fm-board-item: warning: item key %s is not a task in the backlog collection, so publish ignored it and the board shows no change.\n' "$KEY" >&2
   else
     if ! jq -e --arg k "$KEY" '.revisions | has($k)' <<< "$entry" >/dev/null; then
-      printf 'fm-recap-item: warning: no stored field of %s differs from its last revision, so iteration %s holds no revision for it.\n' "$KEY" "$iteration" >&2
+      printf 'fm-board-item: warning: no stored field of %s differs from its last revision, so iteration %s holds no revision for it.\n' "$KEY" "$iteration" >&2
     fi
     # The call is read from the last stored revision, not the edit, so a task that
     # asked in an earlier publish and is still not held keeps warning.
@@ -434,13 +434,13 @@ if [ -n "$entry" ]; then
       | ((.options // []) | length) as $o | ((.reply_terms // []) | length) as $t
       | if $o > 0 then $o elif $t > 0 then $t else empty end' <<< "$log" 2>/dev/null || true)
     if [ -n "$asks" ]; then
-      printf 'fm-recap-item: warning: item %s asks the captain (%s options) but its backlog task is not held, so no hold records the call. Hold it with fm-captain-hold.sh or clear the options and reply terms.\n' "$KEY" "$asks" >&2
+      printf 'fm-board-item: warning: item %s asks the captain (%s options) but its backlog task is not held, so no hold records the call. Hold it with fm-captain-hold.sh or clear the options and reply terms.\n' "$KEY" "$asks" >&2
     fi
   fi
 else
   changed=$(printf '%s\n' "$out" | sed -n 's/^changed: //p' | tail -1)
   if [ -n "$changed" ] && ! printf ',%s,' "$changed" | grep -qF ",$THEME,"; then
-    printf 'fm-recap-item: warning: theme %s is not in the changed list (%s). Item key %s may not match a backlog task key, and publish ignores such entries.\n' \
+    printf 'fm-board-item: warning: theme %s is not in the changed list (%s). Item key %s may not match a backlog task key, and publish ignores such entries.\n' \
       "$THEME" "$changed" "$KEY" >&2
   fi
 fi

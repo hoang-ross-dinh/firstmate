@@ -22,7 +22,7 @@ A timed-out shard may upload no artifact, so a complete green run is what keeps 
 
 The 2026-11-13 `tests/fm-pi-bash-timeout.test.sh` serial hint is a provisional local measurement of 1486 ms, the slowest of five successful `bin/fm-test-run.sh tests/fm-pi-bash-timeout.test.sh` samples (1288-1486 ms) on a macOS arm64 host, collected separately from coverage and lint checks.
 Replace it with an Ubuntu timing-artifact maximum at the next CI refresh; this is not whole-shard CI timing evidence.
-The five local-only suites carry provisional local `duration_ms` rows from one successful `bin/fm-test-run.sh` sample each on a macOS arm64 host on 2026-11-28, because no CI run measures them: 269351 ms for `tests/fm-recap-publish.test.sh`, 2944 ms for `tests/fm-board-publish-guard.test.sh`, 9245 ms for `tests/fm-recap-item.test.sh`, 15532 ms for `tests/fm-spawn-claude-session-resume.test.sh`, and 23084 ms for `tests/fm-spawn-env-scrub.test.sh`.
+The five local-only suites carry provisional local `duration_ms` rows from one successful `bin/fm-test-run.sh` sample each on a macOS arm64 host on 2026-11-28, because no CI run measures them: 269351 ms for `tests/fm-recap-publish.test.sh`, 2944 ms for `tests/fm-board-publish-guard.test.sh`, 9245 ms for `tests/fm-board-item.test.sh`, 15532 ms for `tests/fm-spawn-claude-session-resume.test.sh`, and 23084 ms for `tests/fm-spawn-env-scrub.test.sh`.
 Replace them with Ubuntu timing-artifact maxima when a CI run measures these suites.
 
 ## Parallel lanes
