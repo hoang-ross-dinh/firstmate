@@ -344,12 +344,6 @@ a { color: inherit; text-decoration: none; }
     return out;
   }
   function xlink(cls, l) {
-    /* WHY: a browser blocks an http page from opening a file path, so the publish copies a report into reports/ beside this page and names the copy in file; the link then opens it over the same server in a new tab. A file value of any other shape is ignored. */
-    if (typeof l.url !== "string" && l.kind === "report" && typeof l.file === "string" && /^reports\/[0-9a-f]{16}\.txt$/.test(l.file)) {
-      var r = el("a", cls, l.code);
-      r.setAttribute("href", l.file); r.setAttribute("target", "_blank"); r.setAttribute("rel", "noopener noreferrer");
-      return r;
-    }
     if (typeof l.url !== "string") return el("span", (cls ? cls + " " : "") + "rb-xlinkpath", l.code);
     var a = el("a", cls, l.code);
     a.setAttribute("href", l.url); a.setAttribute("target", "_blank"); a.setAttribute("rel", "noopener noreferrer");

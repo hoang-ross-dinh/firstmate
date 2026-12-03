@@ -87,10 +87,8 @@
 # under "References" in the detail panel, and as chips on the row for every kind
 # except report: kind is "ticket", "mr", "slack", "doc", or "report", code and an
 # http(s) url are required, text is an optional short title. A report is a local
-# file path, so its url is optional: absent, the panel shows the path as plain
-# text, or as a link to a served copy when the path (its text if absolute, else
-# its code) is a file inside a permitted data/ folder (fm-bearings-board.sh
-# header, "REPORT LINKS"), and a url that is
+# file path that no browser can open, so its code is the path and its url is
+# optional: absent, the panel shows the path as plain text, and a url that is
 # present must be http(s) like any other. A publish with any other kind, an empty
 # code, or a url that is not http(s) is rejected whole, like any other bad field,
 # and the board makes no network call for a link. An empty list clears a task's

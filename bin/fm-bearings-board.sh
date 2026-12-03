@@ -104,19 +104,6 @@
 # a script file, not JSON, because Lavish serves the page in a sandboxed frame
 # with no CORS headers, which blocks fetch and XHR but not a script tag.
 #
-# REPORT LINKS OPEN OVER THE SAME SERVER. Lavish serves only files under the
-# board's own folder and offers no route hook, so a recap publish copies each
-# report a link names into reports/ beside the board and adds a `file` field
-# (reports/<hash>.txt) to that link in bearings-board.data.js only; the stored
-# link in the recap and the log is unchanged. The link's path is its `text` when
-# that is absolute, else its `code`, taken relative to the home when it is not
-# absolute. The copy happens only when that path resolves, symlinks followed, to
-# a regular file inside the data/ folder of this home or of a registered local
-# second mate home. Any other path - traversal, symlink escape, directory,
-# FIFO, missing - gets no copy and no `file`, so the page shows plain text and
-# the server has nothing at a guessed name (404). Copies are plain text, never
-# listed, and every publish removes a copy that no link in the payload names.
-#
 # FM_BEARINGS_BOARD_TEMPLATE and FM_RECAP_BOARD_TEMPLATE override the shipped
 # template paths (tests only).
 set -eu
@@ -421,67 +408,9 @@ await_source_owner() {  # <source-id>
 # publish never rewrites the page and Lavish never reloads it. Data goes first, atomically,
 # so a page that loads at any moment reads a whole payload. The page is rewritten only when
 # the template content differs from the board on disk.
-# The data/ folders a report may be served from: this home's and each registered
-# local second mate home's, as physical paths, one per line.
-report_roots() {
-  local reg=$FM_HOME/data/secondmates.md line h
-  [ -d "$FM_HOME/data" ] && (cd "$FM_HOME/data" && pwd -P)
-  [ -f "$reg" ] || return 0
-  # shellcheck source=bin/fm-secondmate-registry-lib.sh
-  . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
-  while IFS= read -r line || [ -n "$line" ]; do
-    secondmate_registry_parse_line "$line" || continue
-    [ "$SECONDMATE_REGISTRY_REMOTE" = 0 ] || continue
-    h=$SECONDMATE_REGISTRY_HOME
-    case "$h" in /*) ;; *) continue ;; esac
-    [ -d "$h/data" ] && (cd "$h/data" && pwd -P)
-  done < "$reg"
-  return 0
-}
-
-# One jq definition of a report link's path, shared by the copy loop and the
-# rewrite so the two cannot disagree about which path a link means.
-# shellcheck disable=SC2016 # jq source with its own $vars, not shell expansion
-REPORT_PATH_JQ='def rpath: (if (.text? | type) == "string" and (.text | startswith("/")) then .text else .code end)
-  | if startswith("/") then . else $home + "/" + . end;
-  def isreport: type == "object" and .kind? == "report" and (.code? | type) == "string";'
-
-# Copy each report the payload links into <dir>/reports when it passes the gate
-# in the header, then print the payload with a `file` on each copied link.
-materialize_reports() {  # <compact-json> <dir>
-  local json=$1 dir=$2 roots cand real name map='' keep=''
-  roots=$(report_roots)
-  while IFS= read -r cand; do
-    # perl, not realpath(1): its symlink handling differs between platforms.
-    real=$(perl -MCwd=realpath -e 'my $r = realpath($ARGV[0]); print $r if defined $r' -- "$cand" 2>/dev/null) || real=
-    [ -n "$real" ] && [ -f "$real" ] && [ -r "$real" ] || continue
-    printf '%s\n' "$roots" | awk -v f="$real" 'NF && index(f, $0 "/") == 1 { ok = 1 } END { exit !ok }' || continue
-    name=reports/$(printf '%s' "$real" | shasum -a 256 | cut -c1-16).txt
-    mkdir -p -- "$dir/reports"
-    if cp -- "$real" "$dir/$name.tmp" && chmod 0600 "$dir/$name.tmp" && mv -f -- "$dir/$name.tmp" "$dir/$name"; then
-      map=$map$cand$'\t'$name$'\n'
-      keep=$keep$name$'\n'
-    else
-      rm -f -- "$dir/$name.tmp"
-    fi
-  done < <(printf '%s' "$json" | jq -r --arg home "$FM_HOME" "$REPORT_PATH_JQ"'[.. | select(isreport) | rpath] | unique[]')
-  if [ -d "$dir/reports" ]; then
-    for name in "$dir"/reports/* "$dir"/reports/.[!.]*; do
-      [ -e "$name" ] || [ -L "$name" ] || continue
-      printf '%s' "$keep" | grep -qxF "reports/${name##*/}" || rm -f -- "$name"
-    done
-  fi
-  printf '%s' "$map" | jq -Rn -c --arg home "$FM_HOME" --argjson p "$json" "$REPORT_PATH_JQ"'
-    ([inputs | split("\t") | select(length == 2) | {key: .[0], value: .[1]}] | from_entries) as $m
-    | $p | walk(if isreport then (rpath as $c | . + (if $m[$c] then {file: $m[$c]} else {} end)) else . end)'
-}
-
 publish_recap_files() {  # <compact-json> <board>
   local json=$1 board=$2 dir data tmp
   dir=${board%/*}
-  json=$(materialize_reports "$json" "$dir") || fail "cannot stage the report copies"
-  # jq prints `<` raw again, so restore the escape the build applied.
-  json=${json//</\\u003c}
   data="$dir/$RECAP_DATA_NAME"
   tmp=$(umask 077; mktemp "$dir/.board.XXXXXX") || fail "cannot stage the board data"
   if ! printf 'window.__fmBoard = %s;\n' "$json" > "$tmp"; then
