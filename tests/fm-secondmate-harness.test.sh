@@ -545,6 +545,16 @@ test_propagate_lib() {
   [ "$(cat "$d/home2/config/backlog-backend")" = manual ] || fail "backlog-backend not propagated alongside"
   [ "$(cat "$d/home2/config/backend")" = herdr ] || fail "backend not propagated alongside"
 
+  # 5a. the strict board rule is a presence flag: a pushed empty file arrives
+  # in the target home, and clearing it on the primary is mirrored downstream.
+  : > "$src/board-item-rule-strict"
+  propagate_inheritable_config "$src" "$d/home2/config"
+  [ -f "$d/home2/config/board-item-rule-strict" ] || fail "a primary's board-item-rule-strict was not inherited"
+  [ -s "$d/home2/config/board-item-rule-strict" ] && fail "board-item-rule-strict arrived non-empty"
+  rm -f "$src/board-item-rule-strict"
+  propagate_inheritable_config "$src" "$d/home2/config"
+  [ -e "$d/home2/config/board-item-rule-strict" ] && fail "clearing the primary's board-item-rule-strict was not mirrored downstream"
+
   # 5b. the supervision-host opt-out is inherited and primary-authoritative,
   # while each home's engine line stays its own: the primary's off reaches the
   # secondmate and the real gate reads that home as off on a Claude primary
