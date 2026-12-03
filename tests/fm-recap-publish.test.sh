@@ -2544,6 +2544,110 @@ test_a_report_line_does_not_duplicate_an_explicit_report_link_and_goes_before_de
   pass "a lifted report link is not duplicated when explicit and sits before derived ticket chips"
 }
 
+# --- report links open over the board server -------------------------------------
+
+# The links of the board data a publish wrote, as the page loads them.
+board_links() {  # <home>
+  board_payload "$1/.lavish/bearings-board.html" | jq -c '[.. | objects | select(.kind? == "report")]'
+}
+
+report_copies() {  # <home>
+  find "$1/.lavish/reports" -type f 2>/dev/null | wc -l | tr -d ' '
+}
+
+test_a_report_inside_data_is_copied_beside_the_board_and_linked() {
+  local home board out file
+  home=$(make_home report-serve)
+  mkdir -p "$home/data/synthetic-task"
+  printf '# Synthetic report\n\nbody line\n' > "$home/data/synthetic-task/report.md"
+  write_collect "$home" "[$(collected a queued "Task A"), $(collected b queued "Task B")]"
+  write_recap "$home" "{\"a\":{\"links\":[{\"kind\":\"report\",\"code\":\"R1\",\"text\":\"$home/data/synthetic-task/report.md\"}]},
+    \"b\":{\"links\":[{\"kind\":\"report\",\"code\":\"data/synthetic-task/report.md\"}]}}"
+  publish "$home" >/dev/null || fail "publish failed"
+  file=$(board_links "$home" | jq -r '.[0].file')
+  case "$file" in reports/????????????????.txt) ;; *) fail "the report link has no served file: $(board_links "$home")" ;; esac
+  cmp -s "$home/data/synthetic-task/report.md" "$home/.lavish/$file" || fail "the served copy differs from the report"
+  board_links "$home" | jq -e 'map(.file) | (length == 2 and .[0] == .[1])' >/dev/null \
+    || fail "an absolute text path and a home-relative code did not resolve to one copy: $(board_links "$home")"
+  # The stored link stays exactly as the first mate sent it.
+  tail -1 "$(log_of "$home")" | jq -e '.revisions.a.links | all(has("file") | not)' >/dev/null \
+    || fail "the iteration log carries the served file name"
+  board=$(refresh_board "$home")
+  out=$(render "$board" '[{"click":{"attr":"data-task","value":"a"}}]')
+  printf '%s' "$out" | jq -e --arg f "$file" '[.nodes[] | select(.tag == "a" and .text == "R1" and .attrs.href == $f and .attrs.target == "_blank")] | length == 1' >/dev/null \
+    || fail "the report did not become a new-tab link to its copy: $out"
+  pass "a report inside data/ is copied beside the board and opens as a new-tab link"
+}
+
+test_report_paths_that_do_not_resolve_inside_data_get_no_copy_and_no_link() {
+  local home outside
+  home=$(make_home report-refuse)
+  outside="$TMP_ROOT/report-refuse-outside"
+  mkdir -p "$home/data/dir.md" "$outside" "$home/data-evil" "$TMP_ROOT/report-refuse-other/data"
+  printf 'secret\n' > "$outside/secret.md"
+  printf 'sibling\n' > "$home/data-evil/x.md"
+  printf 'unregistered\n' > "$TMP_ROOT/report-refuse-other/data/r.md"
+  ln -s "$outside/secret.md" "$home/data/link-file.md"
+  ln -s "$outside" "$home/data/link-dir"
+  mkfifo "$home/data/fifo.md"
+  write_collect "$home" "[$(collected a queued "Task A")]"
+  write_recap "$home" "{\"a\":{\"links\":[
+    {\"kind\":\"report\",\"code\":\"data/../../report-refuse-outside/secret.md\"},
+    {\"kind\":\"report\",\"code\":\"X1\",\"text\":\"$outside/secret.md\"},
+    {\"kind\":\"report\",\"code\":\"data/link-file.md\"},
+    {\"kind\":\"report\",\"code\":\"data/link-dir/secret.md\"},
+    {\"kind\":\"report\",\"code\":\"data/dir.md\"},
+    {\"kind\":\"report\",\"code\":\"data\"},
+    {\"kind\":\"report\",\"code\":\"data/fifo.md\"},
+    {\"kind\":\"report\",\"code\":\"data/missing.md\"},
+    {\"kind\":\"report\",\"code\":\"X2\",\"text\":\"$home/data-evil/x.md\"},
+    {\"kind\":\"report\",\"code\":\"X3\",\"text\":\"$TMP_ROOT/report-refuse-other/data/r.md\"}]}}"
+  publish "$home" >/dev/null || fail "publish failed"
+  board_links "$home" | jq -e 'length == 10 and all(has("file") | not)' >/dev/null \
+    || fail "a path outside the allowed data folders got a file: $(board_links "$home")"
+  [ "$(report_copies "$home")" = 0 ] || fail "a refused path left a copy: $(find "$home/.lavish/reports" -type f)"
+  pass "traversal, symlink escape, directory, FIFO, missing, sibling-prefix, and unregistered-home paths get no copy and no link"
+}
+
+test_a_registered_second_mate_data_folder_is_served_and_an_unregistered_one_is_not() {
+  local home mate other
+  home=$(make_home report-mate)
+  mate="$TMP_ROOT/report-mate-home"
+  other="$TMP_ROOT/report-mate-other"
+  mkdir -p "$mate/data/t1" "$other/data/t2"
+  printf 'mate report\n' > "$mate/data/t1/report.md"
+  printf 'other report\n' > "$other/data/t2/report.md"
+  printf -- '- synthetic - A synthetic second mate. (home: %s; scope: synthetic scope; projects: none; added 2026-01-01)\n' "$mate" \
+    > "$home/data/secondmates.md"
+  write_collect "$home" "[$(collected a queued "Task A")]"
+  write_recap "$home" "{\"a\":{\"links\":[
+    {\"kind\":\"report\",\"code\":\"M1\",\"text\":\"$mate/data/t1/report.md\"},
+    {\"kind\":\"report\",\"code\":\"M2\",\"text\":\"$other/data/t2/report.md\"}]}}"
+  publish "$home" >/dev/null || fail "publish failed"
+  board_links "$home" | jq -e '(.[0] | has("file")) and (.[1] | has("file") | not)' >/dev/null \
+    || fail "the registered home was not served or the unregistered one was: $(board_links "$home")"
+  [ "$(report_copies "$home")" = 1 ] || fail "expected exactly one copy, found $(report_copies "$home")"
+  pass "a registered second mate data folder is served and an unregistered one is not"
+}
+
+test_a_copy_no_link_names_any_more_is_removed_and_the_folder_holds_only_text_copies() {
+  local home
+  home=$(make_home report-drop)
+  mkdir -p "$home/data/t"
+  printf 'one\n' > "$home/data/t/report.md"
+  write_collect "$home" "[$(collected a queued "Task A")]"
+  write_recap "$home" '{"a":{"links":[{"kind":"report","code":"data/t/report.md"}]}}'
+  publish "$home" >/dev/null || fail "publish failed"
+  [ "$(report_copies "$home")" = 1 ] || fail "the report was not copied"
+  [ -z "$(find "$home/.lavish/reports" -type f ! -name '*.txt')" ] || fail "the reports folder holds a non-report file"
+  # History keeps an old revision's link, so a copy no link names is planted rather than dropped.
+  printf 'old\n' > "$home/.lavish/reports/0000000000000000.txt"
+  publish "$home" >/dev/null || fail "the second publish failed"
+  [ ! -e "$home/.lavish/reports/0000000000000000.txt" ] || fail "a copy no link names was left behind"
+  [ "$(report_copies "$home")" = 1 ] || fail "the linked copy was removed"
+  pass "a copy no link names is removed, and the folder holds only plain-text copies"
+}
+
 # --- first mate answers on the board ------------------------------------------
 
 ANSWER_NOTE='1700000000-abcdef'
@@ -3121,6 +3225,10 @@ fm_test_run \
   test_a_report_link_shows_as_its_own_references_group_with_no_row_chip \
   test_a_report_line_in_the_summary_becomes_a_report_link_and_leaves_the_summary \
   test_a_report_line_does_not_duplicate_an_explicit_report_link_and_goes_before_derived_chips \
+  test_a_report_inside_data_is_copied_beside_the_board_and_linked \
+  test_report_paths_that_do_not_resolve_inside_data_get_no_copy_and_no_link \
+  test_a_registered_second_mate_data_folder_is_served_and_an_unregistered_one_is_not \
+  test_a_copy_no_link_names_any_more_is_removed_and_the_folder_holds_only_text_copies \
   test_an_answer_is_stored_only_on_the_revision_of_the_publish_that_sends_it \
   test_a_bad_answer_publishes_nothing_and_the_size_cap_holds \
   test_an_answer_renders_in_history_linked_to_its_comment_and_once_only \
