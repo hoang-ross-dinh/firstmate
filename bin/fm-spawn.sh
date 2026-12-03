@@ -64,7 +64,7 @@
 #   first in the private launch-brief overlay, including the exact task-owned
 #   steering inbox. This never rewrites a project's instruction files or a
 #   secondmate's charter.
-#        fm-spawn.sh <task-id> --relaunch [--harness <name>] [--model <name>] [--effort <level>] [--account <entry>]
+#        fm-spawn.sh <task-id> --relaunch [--fresh] [--harness <name>] [--model <name>] [--effort <level>] [--account <entry>]
 #   --relaunch launches a replacement agent for an EXISTING task into that
 #   task's own recorded worktree, reusing its recorded endpoint when that
 #   endpoint still exists, instead of creating either from scratch. It is
@@ -542,13 +542,20 @@
 #   never recorded.
 # Claude conversation continuity:
 #   Every claude ship and scout launch is given its own --session-id and records
-#   it as claude_session= in state/<id>.meta. A relaunch of a claude worker that
-#   was last running claude passes --resume <id> when that id's transcript still
-#   exists under the launch's Claude config root, so the replacement keeps the
-#   crashed worker's context. When the id is absent or the transcript is gone, the
-#   relaunch starts a fresh conversation, records its new id, and prints one
-#   notice line on stderr saying the conversation could not be resumed. Every
-#   other harness, a secondmate, and a raw launch command are unchanged.
+#   it as claude_session= in state/<id>.meta. A relaunch of a claude worker
+#   resumes that conversation with --resume <id> when its transcript exists under
+#   the launch's Claude config root. When the record holds no id, the relaunch
+#   resumes the newest conversation file of the worker's folder
+#   (<root>/projects/<worktree path, non-alphanumerics as ->/<uuid>.jsonl, not
+#   older than the task's latest launch) and records that id. When the recorded
+#   id's file is missing, or no file is found, the relaunch starts NO worker,
+#   leaves the record unchanged, prints a decision for the owning mate (worker,
+#   folder, committed branch, the ways forward), and exits 3. Every other
+#   harness resumes only a session reference its runtime recorded (Pi on Herdr)
+#   and is refused the same way without one. --fresh is the one explicit way to
+#   a new conversation: the relaunch then passes a new --session-id and records
+#   it. A secondmate, a raw launch command, and a first launch are unchanged.
+#   bin/fm-relaunch-conversation-lib.sh owns the finder and the decision text.
 # Worker tool exclusions:
 #   docs/configuration.md "Worker tool exclusions" owns config/crew-exclude-tools
 #   and its operator contract. Resolve it with bin/fm-exclude-tools-lib.sh
@@ -1049,6 +1056,8 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-kimi-trust-lib.sh"
 # shellcheck source=bin/fm-control-lib.sh
 . "$SCRIPT_DIR/fm-control-lib.sh"
+# shellcheck source=bin/fm-relaunch-conversation-lib.sh
+. "$SCRIPT_DIR/fm-relaunch-conversation-lib.sh"
 # shellcheck source=bin/fm-gate-refuse-lib.sh
 . "$SCRIPT_DIR/fm-gate-refuse-lib.sh"
 # shellcheck source=bin/fm-busy-lib.sh
@@ -1118,6 +1127,8 @@ TRACEPARENT_SET=0
 ACCOUNT_ARG=
 ACCOUNT_SET=0
 RELAUNCH=0
+# --fresh: the explicit request to start a NEW conversation on a relaunch.
+FRESH=0
 # Opt-in only: exact-resume presentation-order lock waits instead of refusing.
 # Absent/unset keeps upstream refuse-on-contention. See header.
 HERDR_RESUME_LOCK_WAIT=0
@@ -1207,6 +1218,7 @@ for a in "$@"; do
     KIND_SET=1
     ;;
   --relaunch) RELAUNCH=1 ;;
+  --fresh) FRESH=1 ;;
   --herdr-resume-lock-wait) HERDR_RESUME_LOCK_WAIT=1 ;;
   --harness) want_value=harness ;;
   --harness=*)
@@ -1380,6 +1392,10 @@ esac
 # so every axis this block resolves for a fresh spawn instead comes from that
 # task's own durable record below. Contradicting it on the command line is a
 # refusal rather than a silently-ignored flag.
+[ "$FRESH" -eq 0 ] || [ "$RELAUNCH" -eq 1 ] || {
+  echo "error: --fresh applies to --relaunch only; a first launch always starts a new conversation" >&2
+  exit 1
+}
 if [ "$RELAUNCH" -eq 1 ]; then
   [ "$BACKEND_SET" -eq 0 ] || {
     echo "error: --relaunch reuses the task's recorded backend; --backend cannot override it" >&2
@@ -3909,20 +3925,15 @@ muse_credential_present() {
 # Only the Herdr backend is asked: it is the one adapter whose runtime records a
 # per-pane agent session, and on every other backend the pane carries no such
 # identity for a replacement to preserve. An unreadable registration - no
-# agent, a stale one, a malformed reference - degrades to that same
-# fresh-session launch rather than refusing, because nothing here is a safety
-# property; it preserves a display and supervision signal.
+# agent, a stale one, a malformed reference - prints nothing here, and the
+# resume gate below (bin/fm-relaunch-conversation-lib.sh) then refuses the
+# relaunch unless --fresh asked for a new conversation.
 relaunch_resume_args() {  # <harness> <backend> <target>
-  local harness=${1-} backend=${2-} target=${3-} identity agent ref flag
-  [ "$backend" = herdr ] || return 0
-  [ -n "$target" ] || return 0
-  fm_backend_herdr_parse_target "$target" || return 0
-  identity=$(fm_backend_herdr_pane_agent_session_ref "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE") || return 0
-  agent=${identity%%$'\t'*}
-  ref=${identity#*$'\t'}
-  flag=$(fm_control_relaunch_resume_flag "$harness" "$agent") || return 0
-  [ -n "$flag" ] && [ -n "$ref" ] || return 0
-  printf -- ' %s %s' "$flag" "$(shell_quote "$ref")"
+  local ref flag
+  ref=$(fm_relaunch_runtime_session_ref "$@") || return 0
+  [ -n "$ref" ] || return 0
+  flag=${ref%%$'\t'*}
+  printf -- ' %s %s' "$flag" "$(shell_quote "${ref#*$'\t'}")"
 }
 
 model_flag_for_harness() {
@@ -7592,42 +7603,33 @@ fi
 
 # Claude conversation continuity (header above). Decided before the task record
 # is written because the record names the id the launch below passes.
-# claude_transcript_exists: the Claude config root this launch uses is the one its
-# worker reads, so a pin change between launch and relaunch reads as "gone" and
-# falls back to a fresh conversation instead of a failed --resume. The id is a
-# UUID and unique across project directories, so the lookup does not depend on
-# how Claude encodes the worktree path into its project directory name.
-claude_transcript_exists() {  # <session-id>
-  local root
-  if [ -n "$WORKER_ACCOUNT" ]; then
-    root=${WORKER_ACCOUNT_ROOT:-$HOME/.claude}
-  else
-    root=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
-  fi
-  [ -n "$(find "$root/projects" -maxdepth 2 -name "$1.jsonl" -print -quit 2>/dev/null)" ]
-}
+#
+# A relaunch resumes the worker's conversation or starts nothing: the gate below
+# is the backstop for a direct --relaunch, because bin/fm-control.sh asks the
+# same question before it stops the old agent. --fresh is the one explicit way
+# to a new conversation. The root is the one the replacement reads, so a pin
+# change between launch and relaunch reads as "no file" and refuses instead of
+# failing a --resume.
 CLAUDE_SESSION=
 CLAUDE_SESSION_FLAG=
-if [ "$HARNESS" = claude ] && [ "$KIND" != secondmate ] && [ "$RAW_LAUNCH" = 0 ]; then
-  CLAUDE_SESSION_PRIOR=
-  if [ "$RELAUNCH" -eq 1 ] && [ "$RELAUNCH_PRIOR_HARNESS" = claude ]; then
-    CLAUDE_SESSION_PRIOR=$(fm_meta_get "$RELAUNCH_META" claude_session)
+CLAUDE_ROOT=
+[ "$HARNESS" != claude ] || CLAUDE_ROOT=$(fm_relaunch_claude_root "$([ -n "$WORKER_ACCOUNT" ] && echo 1 || echo 0)" "$WORKER_ACCOUNT_ROOT")
+if [ "$RELAUNCH" -eq 1 ] && [ "$FRESH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$RAW_LAUNCH" = 0 ]; then
+  if ! fm_relaunch_conversation_check "$RELAUNCH_PRIOR_HARNESS" "$HARNESS" "$(fm_meta_get "$RELAUNCH_META" claude_session)" \
+    "$(fm_meta_get "$RELAUNCH_META" spawn_gen)" "$WT" "$CLAUDE_ROOT" "$(fm_relaunch_runtime_session_ref "$HARNESS" "$BACKEND" "$T")"; then
+    fm_relaunch_conversation_decision "$ID" "$WT" "$FM_RELAUNCH_CONV_WHY" "bin/fm-control.sh $ID relaunch --fresh --note '<what happened>'" >&2
+    exit "$FM_RELAUNCH_REFUSED_EXIT"
   fi
-  if [[ "$CLAUDE_SESSION_PRIOR" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] \
-    && claude_transcript_exists "$CLAUDE_SESSION_PRIOR"; then
-    CLAUDE_SESSION=$CLAUDE_SESSION_PRIOR
+  if [ -n "$FM_RELAUNCH_CONV_ID" ]; then
+    CLAUDE_SESSION=$FM_RELAUNCH_CONV_ID
     CLAUDE_SESSION_FLAG="--resume $CLAUDE_SESSION "
-  else
-    # uuidgen is absent on some minimal hosts; launching without an id only costs
-    # a later relaunch its resume, so it must never refuse the spawn.
-    CLAUDE_SESSION=$(uuidgen 2>/dev/null | tr '[:upper:]' '[:lower:]')
-    [ -z "$CLAUDE_SESSION" ] || CLAUDE_SESSION_FLAG="--session-id $CLAUDE_SESSION "
-    if [ "$RELAUNCH" -eq 1 ] && [ "$RELAUNCH_PRIOR_HARNESS" = claude ]; then
-      CLAUDE_SESSION_WHY="no session id recorded"
-      [ -z "$CLAUDE_SESSION_PRIOR" ] || CLAUDE_SESSION_WHY="its transcript was not found"
-      echo "notice: could not resume $ID's previous Claude conversation ($CLAUDE_SESSION_WHY); started a fresh conversation" >&2
-    fi
   fi
+fi
+if [ "$HARNESS" = claude ] && [ "$KIND" != secondmate ] && [ "$RAW_LAUNCH" = 0 ] && [ -z "$CLAUDE_SESSION" ]; then
+  # uuidgen is absent on some minimal hosts; launching without an id only costs
+  # a later relaunch its resume, so it must never refuse the spawn.
+  CLAUDE_SESSION=$(uuidgen 2>/dev/null | tr '[:upper:]' '[:lower:]')
+  [ -z "$CLAUDE_SESSION" ] || CLAUDE_SESSION_FLAG="--session-id $CLAUDE_SESSION "
 fi
 
 META_WINDOW=$T

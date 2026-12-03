@@ -970,6 +970,22 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "openspec/changes/archive/2026-12-03-relaunch-resume-conversation/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-03-relaunch-resume-conversation/specs/pc-restart-skill/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-03-relaunch-resume-conversation/specs/spawn-claude-session-resume/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-03-relaunch-resume-conversation/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "openspec/changes/archive/2026-12-03-pc-restart-invocable/proposal.md",
       "audience": "maintainer-architecture"
     },

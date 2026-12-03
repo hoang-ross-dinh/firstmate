@@ -1769,13 +1769,24 @@ A window that came from the config file is never recorded, so editing the file s
 ## Claude conversation continuity (`claude_session`)
 
 `bin/fm-spawn.sh` gives every Claude ship and scout launch its own `--session-id <uuid>` and records the id as `claude_session=<uuid>` in the task record, so a crashed worker's conversation can be found again.
-A relaunch whose previous harness was Claude passes `--resume <uuid>` instead when the record holds a well-formed id and a transcript named `<uuid>.jsonl` still exists under `projects/` of the Claude config root the replacement uses (the pinned worker account's root, else `CLAUDE_CONFIG_DIR`, else `~/.claude`).
-The resumed conversation keeps its id, so the record is unchanged, and the relaunch note still reaches the worker through its instructions.
+The Claude config root is the pinned worker account's root, else `CLAUDE_CONFIG_DIR`, else `~/.claude`.
 
-Otherwise the relaunch starts a fresh conversation exactly as before, records a new id, and prints one `notice:` line on stderr saying the previous conversation could not be resumed (the record held no id, or its transcript was not found).
-A relaunch that switches onto Claude from another harness has no Claude conversation to resume and prints no notice.
-When no UUID generator is available the launch passes no id and records none, and the next relaunch takes the fresh path.
-Secondmates, raw launch commands, and every other harness are unchanged and record no `claude_session`.
+A relaunch of a ship or scout resumes the worker's own conversation or starts nothing.
+It never starts a new conversation silently.
+
+- The record holds an id and `<uuid>.jsonl` exists under `projects/` of the config root: the relaunch passes `--resume <uuid>` and the record is unchanged.
+- The record holds no id: the relaunch resumes the newest `<uuid>.jsonl` in `projects/<worktree path with every non-alphanumeric character as ->/` and records that id as `claude_session=`.
+  Only top-level files count, and files older than the task's latest launch (`spawn_gen=`) are ignored, because a reused worktree slot can hold an earlier task's conversations.
+- The record holds an id whose file is missing, no file is found, or the worker runs on a harness other than Claude: the relaunch starts no worker and leaves the record unchanged.
+  It exits 3 and prints a decision for the owning mate that names the worker, its folder, its committed branch, and the ways forward.
+  `bin/fm-control.sh` decides this before it stops the old agent, so a live worker keeps running.
+  Another harness can resume only a session reference its runtime already recorded (Pi on Herdr), and a harness switch has no conversation to carry over.
+
+`--fresh` is the one explicit way to a new conversation: `bin/fm-control.sh <id> relaunch --fresh --note <text>` (or `bin/fm-spawn.sh <id> --relaunch --fresh`) starts a new worker from the instructions on disk, with a new `--session-id` on Claude.
+Nothing else starts one.
+A first launch always starts a new conversation, so `--fresh` is refused there.
+Secondmates and raw launch commands are unchanged and record no `claude_session`.
+When no UUID generator is available a launch passes no id and records none, and a later relaunch can still find the conversation by folder.
 
 ## Worker tool exclusions (config/crew-exclude-tools)
 

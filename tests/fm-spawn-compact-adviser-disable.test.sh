@@ -362,10 +362,13 @@ test_relaunch_rebuilds_the_switch() {
     } > "$home/state/$id.meta"
 
     mkdir -p "$dir/user-home"
+    # This case pins the launch environment, not conversation continuity, and its
+    # synthetic worker has no conversation to resume, so the relaunch names its
+    # fresh start.
     out=$(env PATH="$dir/fakebin:$PATH" FM_HOME="$home" FM_FAKE_DIR="$dir/fake" \
       HOME="$dir/user-home" CLAUDE_CONFIG_DIR='' FM_SPAWN_NO_GUARD=1 \
       FM_CONTROL_POLL=0.01 FM_CONTROL_EXIT_WAIT=0.05 FM_CONTROL_LAUNCH_WAIT=0.05 \
-      "$CONTROL" "$id" relaunch --note 'replacement continues the same task' 2>&1)
+      "$CONTROL" "$id" relaunch --fresh --note 'replacement continues the same task' 2>&1)
     status=$?
     expect_code 0 "$status" "relaunch with allowlist=$setting should succeed: $out"
 
@@ -422,10 +425,12 @@ relaunch_autocompact_case() {  # <name> <recorded-line-or-empty> <config-or-empt
     [ -z "$recorded" ] || echo "autocompact_window=$recorded"
   } > "$home/state/$id.meta"
   mkdir -p "$dir/user-home"
+  # --fresh: this case pins the replayed window, and its synthetic worker has no
+  # conversation to resume.
   out=$(env PATH="$dir/fakebin:$PATH" FM_HOME="$home" FM_FAKE_DIR="$dir/fake" FM_FAKE_AGENT_CMD=claude \
     HOME="$dir/user-home" CLAUDE_CONFIG_DIR='' FM_SPAWN_NO_GUARD=1 \
     FM_CONTROL_POLL=0.01 FM_CONTROL_EXIT_WAIT=0.05 FM_CONTROL_LAUNCH_WAIT=0.05 \
-    "$CONTROL" "$id" relaunch --note 'replacement continues the same task' 2>&1)
+    "$CONTROL" "$id" relaunch --fresh --note 'replacement continues the same task' 2>&1)
   status=$?
   expect_code 0 "$status" "relaunch ($name) should succeed: $out"
   launch=$(grep ' claude --' "$dir/fake/literal" | tail -1)

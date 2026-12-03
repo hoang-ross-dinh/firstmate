@@ -4,7 +4,7 @@
 #
 # Usage: fm-control.sh <task-id> interrupt
 #        fm-control.sh <task-id> exit
-#        fm-control.sh <task-id> relaunch [--harness <name>] [--model <name>]
+#        fm-control.sh <task-id> relaunch [--fresh] [--harness <name>] [--model <name>]
 #                                         [--effort <level>] [--account <entry>]
 #                                         (--note <text> | --note-file <path>)
 #
@@ -99,10 +99,20 @@
 #              keeps its conversation, so a new turn or a provider change on
 #              it continues the same agent rather than a fresh one
 #              (fm_control_backend_relaunch_supported).
-#              --note is required for a ship or scout, whose replacement
-#              inherits the local copy but, unless fm-spawn resumes a Claude
-#              worker's recorded conversation, none of the conversation; a
-#              secondmate reconciles its own home's records at startup, so its
+#              A ship or scout is relaunched into its OWN conversation or not
+#              at all (bin/fm-relaunch-conversation-lib.sh owns the rule): a
+#              Claude worker resumes its recorded conversation, or the newest
+#              conversation file of its folder when the record holds none, and
+#              any worker with no conversation to resume is refused BEFORE the
+#              old agent stops, with exit 3 and a decision naming the worker,
+#              its folder and its committed branch. The same refusal covers a
+#              harness switch. --fresh is the explicit request for a NEW
+#              conversation from the instructions on disk; nothing else starts
+#              one. A secondmate is exempt: it relaunches from its charter.
+#              --note is required for a ship or scout; with --fresh the
+#              replacement inherits the local copy but none of the conversation,
+#              and a resumed one still reads the note through its instructions.
+#              A secondmate reconciles its own home's records at startup, so its
 #              standing charter is never rewritten.
 #              Records a durable checkpoint and that note, exits the old agent,
 #              then delegates the launch to its single owner,
@@ -196,6 +206,8 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-busy-lib.sh"
 # shellcheck source=bin/fm-control-lib.sh
 . "$SCRIPT_DIR/fm-control-lib.sh"
+# shellcheck source=bin/fm-relaunch-conversation-lib.sh
+. "$SCRIPT_DIR/fm-relaunch-conversation-lib.sh"
 # shellcheck source=bin/fm-polytoken-lib.sh
 . "$SCRIPT_DIR/fm-polytoken-lib.sh"
 # shellcheck source=bin/fm-pr-lib.sh
@@ -257,7 +269,7 @@ shift 2
 if ! fm_control_verb_allowed "$VERB"; then
   {
     if [ "$VERB" = resume ]; then
-      echo "error: 'resume' is not a control verb: resuming an exited agent is not deterministic across the verified adapters (codex and grok need a session id printed at exit, opencode continues the most recent session for the cwd, and claude, pi, pi-signed, and kimi have no verified pane-resume contract). Use 'relaunch', which carries the brief plus a progress note into a fresh agent on any adapter."
+      echo "error: 'resume' is not a control verb: resuming an exited agent is not deterministic across the verified adapters (codex and grok need a session id printed at exit, opencode continues the most recent session for the cwd, and claude, pi, pi-signed, and kimi have no verified pane-resume contract). Use 'relaunch', which resumes the worker's conversation when it can be found and otherwise refuses; 'relaunch --fresh' carries the brief plus a progress note into a new agent on any adapter."
     else
       echo "error: '$VERB' is not a control verb"
     fi
@@ -277,6 +289,7 @@ EFFORT_SET=0
 ACCOUNT_SET=0
 NOTE=
 NOTE_SET=0
+FRESH=0
 control_want_value=
 for control_arg in "$@"; do
   if [ -n "$control_want_value" ]; then
@@ -307,6 +320,7 @@ for control_arg in "$@"; do
     --effort=*) NEW_EFFORT=${control_arg#--effort=}; EFFORT_SET=1 ;;
     --account) control_want_value=account ;;
     --account=*) NEW_ACCOUNT=${control_arg#--account=}; ACCOUNT_SET=1 ;;
+    --fresh) FRESH=1 ;;
     --note) control_want_value=note ;;
     --note=*) NOTE=${control_arg#--note=}; NOTE_SET=1 ;;
     --note-file) control_want_value=note_file ;;
@@ -324,8 +338,8 @@ if [ -n "$control_want_value" ]; then
 fi
 
 if [ "$VERB" != relaunch ]; then
-  [ "$HARNESS_SET" = 0 ] && [ "$MODEL_SET" = 0 ] && [ "$EFFORT_SET" = 0 ] && [ "$ACCOUNT_SET" = 0 ] && [ "$NOTE_SET" = 0 ] \
-    || die "--harness, --model, --effort, --account, and --note apply to 'relaunch' only"
+  [ "$HARNESS_SET" = 0 ] && [ "$MODEL_SET" = 0 ] && [ "$EFFORT_SET" = 0 ] && [ "$ACCOUNT_SET" = 0 ] && [ "$NOTE_SET" = 0 ] && [ "$FRESH" = 0 ] \
+    || die "--harness, --model, --effort, --account, --note, and --fresh apply to 'relaunch' only"
 fi
 [ "$ACCOUNT_SET" = 0 ] || [ -n "$NEW_ACCOUNT" ] || die "--account requires a non-empty value"
 [ "$HARNESS_SET" = 0 ] || [ -n "$NEW_HARNESS" ] || die "--harness requires a non-empty value"
@@ -1091,8 +1105,11 @@ resolve_relaunch_profile() {
   [ "$KIND" != secondmate ] || account_mate=$ID
   TARGET_ACCOUNT=$(fm_worker_account_relaunch_request "$TARGET_HARNESS" "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" \
     "$PRIOR_HARNESS" "$(fm_meta_get "$META" account)" "$NEW_ACCOUNT" "$account_mate") || return 1
-  fm_worker_account_select "$TARGET_HARNESS" "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" \
-    "$account_model" "$TARGET_HARNESS" "" "$account_mate" "$TARGET_ACCOUNT" >/dev/null || return 1
+  local account_selection account_root
+  account_selection=$(fm_worker_account_select "$TARGET_HARNESS" "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" \
+    "$account_model" "$TARGET_HARNESS" "" "$account_mate" "$TARGET_ACCOUNT") || return 1
+  account_root=${account_selection#*$'\t'}
+  account_root=${account_root%%$'\t'*}
   fm_omp_profile_select "$TARGET_HARNESS" "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" \
     "$account_mate" >/dev/null || return 1
   # Likewise polytoken's launch profile and wiring refusals
@@ -1114,6 +1131,19 @@ resolve_relaunch_profile() {
   # agent stops. Secondmate agents are not covered.
   if [ "$KIND" != secondmate ]; then
     fm_exclude_tools_check "$TARGET_HARNESS" 0 "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" >/dev/null || return 1
+  fi
+  # Last, and still before anything stops: a worker with no conversation to
+  # resume gets a decision instead of a silent fresh start. Exit 3 (not die's 1)
+  # lets a caller tell this decision from an ordinary failure. fm-spawn repeats
+  # the check for a direct --relaunch.
+  if [ "$KIND" != secondmate ] && [ "$FRESH" = 0 ]; then
+    local claude_root
+    claude_root=$(fm_relaunch_claude_root "$([ -n "$account_selection" ] && echo 1 || echo 0)" "$account_root")
+    if ! fm_relaunch_conversation_check "$PRIOR_HARNESS" "$TARGET_HARNESS" "$(fm_meta_get "$META" claude_session)" \
+      "$(fm_meta_get "$META" spawn_gen)" "$WT" "$claude_root" "$(fm_relaunch_runtime_session_ref "$TARGET_HARNESS" "$BACKEND" "$T")"; then
+      fm_relaunch_conversation_decision "$ID" "$WT" "$FM_RELAUNCH_CONV_WHY" "bin/fm-control.sh $ID relaunch --fresh --note '<what happened>'" >&2
+      exit "$FM_RELAUNCH_REFUSED_EXIT"
+    fi
   fi
 }
 
@@ -1233,7 +1263,7 @@ do_relaunch() {
       [ -f "$RELAUNCH_BRIEF" ] \
         || die "task $ID has no instructions at $RELAUNCH_BRIEF; refusing to relaunch a worker with nothing to work from"
       [ "$NOTE_SET" = 1 ] && [ -n "$NOTE" ] \
-        || die "relaunch of a $KIND task requires --note (or --note-file): the replacement worker inherits the local copy but none of the conversation, so it must be told what happened"
+        || die "relaunch of a $KIND task requires --note (or --note-file): the replacement worker must be told what happened, and with --fresh it inherits the local copy but none of the conversation"
       ;;
     secondmate)
       # The charter in the secondmate's own home is its instruction source and
@@ -1267,6 +1297,7 @@ do_relaunch() {
   RELAUNCH_TX="${BASHPID:-$$}.$(date -u +%Y%m%dT%H%M%SZ).$RANDOM"
   journal_write launching "${CHECKPOINT_LINES[@]}" "$note_line" "relaunch_tx=$RELAUNCH_TX"
   spawn_args=("$ID" --relaunch --harness "$TARGET_HARNESS")
+  [ "$FRESH" = 0 ] || spawn_args+=(--fresh)
   [ "$TARGET_MODEL" = default ] || spawn_args+=(--model "$TARGET_MODEL")
   [ "$TARGET_EFFORT" = default ] || spawn_args+=(--effort "$TARGET_EFFORT")
   [ -z "$TARGET_ACCOUNT" ] || spawn_args+=(--account "$TARGET_ACCOUNT")

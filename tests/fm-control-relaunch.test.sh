@@ -233,6 +233,13 @@ EOF
 
 run_control() {  # <case-dir> <args...>
   local dir=$1; shift
+  # These cases pin the relaunch transaction, not conversation continuity
+  # (tests/fm-spawn-claude-session-resume.test.sh owns that). Their synthetic
+  # workers have no conversation to resume, so a relaunch is asked to start a
+  # new one explicitly, which is the only way a relaunch may do so.
+  if [ "${2:-}" = relaunch ] && [ "${FM_TEST_RELAUNCH_RESUME:-0}" != 1 ]; then
+    set -- "$@" --fresh
+  fi
   # A claude spawn pre-registers workspace trust in the launching user's own
   # store (bin/fm-claude-trust.sh), and a relaunch reaches it through fm-control.sh, so this runs against a throwaway HOME;
   # without it this suite would write the developer's real ~/.claude.json.
@@ -255,6 +262,9 @@ run_control() {  # <case-dir> <args...>
 
 run_spawn() {  # <case-dir> <args...>
   local dir=$1; shift
+  # Same reason as run_control: a direct --relaunch of a conversation-less
+  # synthetic worker must name its fresh start.
+  case " $* " in *' --relaunch '*) set -- "$@" --fresh ;; esac
   # A claude spawn pre-registers workspace trust in the launching user's own
   # store (bin/fm-claude-trust.sh), so it runs against a throwaway HOME;
   # without it this suite would write the developer's real ~/.claude.json.

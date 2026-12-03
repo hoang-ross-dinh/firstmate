@@ -11,8 +11,11 @@ metadata:
 A restart closes every worker terminal window and session process, and it can clear the host's scratch directories.
 Durable records in the home and commits on branches survive.
 Conversations, uncommitted edits, and anything kept only in a scratch directory do not.
-A relaunch resumes a Claude worker's conversation only while its recorded transcript exists, and every other worker restarts from the instructions on disk.
-`bin/fm-control.sh <id> relaunch` starts the replacement from the instructions on disk plus a progress note ([transactional relaunch](../../../docs/agent-control.md#transactional-relaunch)).
+A relaunch resumes a worker's own conversation or starts nothing.
+A Claude worker resumes its recorded conversation, or the newest conversation file of its folder when none is recorded.
+Any other worker, and a Claude worker whose conversation is gone, gets a decision (exit 3) and keeps its committed branch.
+`bin/fm-control.sh <id> relaunch --note <text>` resumes it with a progress note ([transactional relaunch](../../../docs/agent-control.md#transactional-relaunch)).
+Only `relaunch --fresh` starts a new conversation, and only when the captain asks for one.
 
 ## Part A - before the restart: can I restart now?
 
@@ -50,8 +53,10 @@ When an item fails, fix it or tell the captain which worker or file blocks the r
    Load `process-event-sources` for a failed or orphaned source.
 6. Read the current state of every direct report with `bin/fm-crew-state.sh <id>`.
    Load `stuck-crewmate-recovery` for each dead ordinary worker.
-   Relaunch it only from its committed branch.
-7. Steer each second mate to reconcile its own workers: retire dead records and respawn from committed branches.
+   Relaunch each worker with open work through `bin/fm-control.sh <id> relaunch --note <text>`: grillers, scouts, and workers that wait on an answer or a review.
+   Leave a worker on a dated hold until the hold ends, then relaunch it the same way.
+   When a relaunch reports a decision, escalate it with the worker, folder, and committed branch it names, and start nothing fresh until the captain asks.
+7. Steer each second mate to reconcile its own workers the same way: relaunch each worker with open work through `bin/fm-control.sh <id> relaunch`, and leave a dated-hold worker until the hold ends.
    Load `secondmate-provisioning` for a dead second mate.
 8. Before any worker runs tests that launch Chrome, steer it to rebase its copy onto the latest default branch.
    A stale copy lacks fixes that landed after it was made.
@@ -59,5 +64,5 @@ When an item fails, fix it or tell the captain which worker or file blocks the r
    Where the harness has a turn-end Stop hook, let it arm the watcher ([turn-end guard](../../../docs/turnend-guard.md)).
    Do not arm a second supervision cycle by hand.
 10. Decide for each griller cut off mid-interview.
-    When its saved notes leave questions open, relaunch it with a note that points to them.
+    When its saved notes leave questions open, relaunch it through `bin/fm-control.sh <id> relaunch` with a note that points to them.
     Otherwise close it through ordinary cleanup.
