@@ -1932,14 +1932,40 @@ _fm_composer_locate_footer_zone() {  # <plain>
   [ "$FM_COMPOSER_SCAN_BARE_ROW" -gt "$FM_COMPOSER_FOOTER_AFTER" ] || return 1
   FM_COMPOSER_FOOTER_LAST=$FM_COMPOSER_FOOTER_AFTER
   next=$((FM_COMPOSER_FOOTER_AFTER + 1))
+  local loose=0 hint=0 glyph='' rest
   while :; do
     trimmed=$(_fm_composer_screen_row "$next" "$plain")
     fm_composer_normalize_trim_var trimmed
     [ -n "$trimmed" ] || break
-    _fm_composer_row_is_composer_furniture "$trimmed" "$proof" || return 1
+    if ! _fm_composer_row_is_composer_furniture "$trimmed" "$proof"; then
+      # A user statusLine is arbitrary text, so it cannot be listed as
+      # furniture. Accept such a row only when it carries no prompt glyph or
+      # edge; the run must then end on the harness's own mode-hint row below.
+      # The one glyph row allowed is the statusLine's own `❯ ~/path` opener:
+      # typed input never sits below the closing rule, and a path with a second
+      # `/` is not the popup's `/name  description` row.
+      if fm_composer_leading_agent_glyph_var glyph "$trimmed"; then
+        [ "$glyph" = "$proof" ] || return 1
+        rest=${trimmed#*"$glyph"}
+        fm_composer_normalize_trim_var rest
+        [[ $rest =~ ^(~/|/[^[:space:]/]+/) ]] || return 1
+      fi
+      fm_composer_row_has_edge "$trimmed" && return 1
+      loose=1
+      hint=0
+    elif fm_composer_idle_matches "$trimmed" \
+         "${FM_COMPOSER_MODE_HINT_RE:-$FM_COMPOSER_MODE_HINT_RE_DEFAULT}" sensitive; then
+      hint=1
+    else
+      hint=0
+    fi
     FM_COMPOSER_FOOTER_LAST=$next
     next=$((next + 1))
   done
+  # Unclaimed text counts as a statusLine only when claude's own mode-hint row
+  # is the run's LAST row; anything else ending the run (text, a foreign-glyph
+  # row) is activity and refuses.
+  [ "$loose" = 0 ] || [ "$hint" = 1 ] || return 1
   [ "$FM_COMPOSER_SCAN_BARE_ROW" -gt "$FM_COMPOSER_FOOTER_AFTER" ] \
     && [ "$FM_COMPOSER_SCAN_BARE_ROW" -le "$FM_COMPOSER_FOOTER_LAST" ]
 }
@@ -2390,6 +2416,13 @@ EOF
       _fm_composer_classify_leftbar "$screen" "$styled" \
         "$FM_COMPOSER_SCAN_LEFTBAR_START" "$FM_COMPOSER_SCAN_LEFTBAR_END"
       return 0
+    fi
+    # Furniture rows below the proven envelope (a statusLine that opens with
+    # the agent glyph) must not steal the bare candidate from the composer the
+    # cursor sits in. Only a cursor ON the proven glyph row moves it, so the
+    # demotion can still only refuse or read that row's own text.
+    if _fm_composer_locate_footer_zone "$plain" && [ "$cy" -eq "$FM_COMPOSER_FOOTER_GLYPH" ]; then
+      FM_COMPOSER_SCAN_BARE_ROW=$FM_COMPOSER_FOOTER_GLYPH
     fi
     if [ "$FM_COMPOSER_SCAN_BARE_ROW" -ge 0 ] && [ "$cy" -eq "$FM_COMPOSER_SCAN_BARE_ROW" ]; then
       if [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \

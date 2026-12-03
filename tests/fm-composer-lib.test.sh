@@ -384,6 +384,35 @@ test_composer_footer_zone_refuses_rather_than_allows() {
   pass "fm_composer_classify_screen: the footer zone only ever refuses, never allows"
 }
 
+# A user statusLine that opens with the agent's own glyph (`❯ ~/path ...`)
+# followed by free-text rows and claude's mode-hint row. The screens are
+# synthetic reductions of a real claude pane: every path, model, commit id and
+# number is invented.
+test_claude_custom_statusline_under_the_composer() {
+  local rule status screen out typed
+  rule='────────────────────────────────────────────────────────'
+  status=$'\n  ❯ ~/work/demo via 🤖Model X 1.0 [Mode…\n  ↳ on ➦ abc1234 ✓ [TAG:LITE]\n  GSD: ⬆ /tool-update\n  Context: [███░░░░░░░] 22% (22K/1M)\n  Rate limits: 5h: [░░░░░░] 2% │ 7d: [██░░░░] 40%\n  ⏵⏵ auto mode on · esc to interrupt'
+  for typed in '' 'hello world'; do
+    screen="✽ Pondering… (8s · ↓ 12 tokens)"$'\n\n'"$rule"$'\n'"❯$NBSP$typed"$'\n'"$rule$status"
+    if [ -z "$typed" ]; then
+      assert_screen "empty box under a glyph-led custom statusline (cursorless)" empty "$CAPS_STYLED" "$screen" '' "$(printf 'claude\tidle')"
+      assert_screen "empty box under a glyph-led custom statusline (tmux cursor)" empty "$CAPS_TMUX" "$screen" 3 "$(printf 'claude\tidle')"
+    else
+      assert_screen "typed box under a glyph-led custom statusline (cursorless)" pending "$CAPS_STYLED" "$screen" '' "$(printf 'claude\tidle')"
+      assert_screen "typed box under a glyph-led custom statusline (tmux cursor)" pending "$CAPS_TMUX" "$screen" 3 "$(printf 'claude\tidle')"
+    fi
+  done
+  # Refusal side: the same path row WITHOUT the mode-hint terminator, and an
+  # unclaimed activity row after the hint-less run, never read empty.
+  screen="$rule"$'\n'"❯$NBSP"$'\n'"$rule"$'\n  ❯ ~/work/demo via Model\n  Working on request...'
+  out=$(fm_composer_classify_screen "$CAPS_STYLED" "$screen")
+  [ "$out" != empty ] || fail "a working agent under a path row must never read empty, got '$out'"
+  # A live draft is still a draft even when it looks like a path.
+  screen="$rule"$'\n'"❯$NBSP"$'\n'"$rule"$'\n❯ ~/typed/draft'
+  assert_screen "a path-shaped row without the mode-hint terminator stays a draft" pending "$CAPS_STYLED_NOID" "$screen"
+  pass "fm_composer_classify_screen: a glyph-led custom statusline is footer furniture"
+}
+
 # Claude Code 2.1.291 marks the selected row of its slash-command popup with the
 # same `❯` its composer uses, where 2.1.289 drew that row unmarked. The popup
 # renders below the composer's closing rule, so the marked row became a second
@@ -1735,6 +1764,7 @@ test_matrix_claude_arrow_statusline_footer
 test_composer_footer_demotion_needs_a_proven_pair
 test_composer_footer_zone_is_shape_independent
 test_composer_footer_zone_refuses_rather_than_allows
+test_claude_custom_statusline_under_the_composer
 test_claude_slash_popup_marked_row_is_not_a_second_composer
 test_claude_slash_popup_demotion_only_ever_refuses
 test_matrix_codex_dim_hint_row
