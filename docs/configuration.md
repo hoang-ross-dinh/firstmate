@@ -1784,6 +1784,7 @@ It never starts a new conversation silently.
 
 `--fresh` is the one explicit way to a new conversation: `bin/fm-control.sh <id> relaunch --fresh --note <text>` (or `bin/fm-spawn.sh <id> --relaunch --fresh`) starts a new worker from the instructions on disk, with a new `--session-id` on Claude.
 Nothing else starts one.
+The one exception is a Pi worker on Herdr: its replacement still passes the session its runtime bound, because a new session identity would freeze the pane's status ([Herdr backend](herdr-backend.md) owns the defect).
 A first launch always starts a new conversation, so `--fresh` is refused there.
 Secondmates and raw launch commands are unchanged and record no `claude_session`.
 When no UUID generator is available a launch passes no id and records none, and a later relaunch can still find the conversation by folder.

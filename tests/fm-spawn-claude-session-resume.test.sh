@@ -203,6 +203,7 @@ test_relaunch_refuses_when_the_recorded_transcript_is_gone() {
   RL_PANE=claude relaunch_case gone claude "$OLD_ID" ""
   assert_refused_untouched "a recorded id with no file"
   case "$RL_OUT" in *"$OLD_ID"*) ;; *) fail "the decision must name the missing id: $RL_OUT" ;; esac
+  case "$RL_OUT" in *"Locate the conversation"*) ;; *) fail "a missing Claude conversation must offer to locate it: $RL_OUT" ;; esac
   pass "relaunch with a missing recorded transcript starts nothing, changes nothing, and reports a decision"
 }
 
@@ -253,6 +254,7 @@ test_finder_ignores_transcripts_older_than_the_launch_and_sub_agent_files() {
 test_other_harness_without_a_recorded_session_is_refused() {
   RL_ARGS="--harness codex" RL_PANE=codex relaunch_case codex codex "" ""
   assert_refused_untouched "a codex relaunch with no recorded session"
+  case "$RL_OUT" in *"Locate the conversation"*) fail "locating a claude id is a dead end for a codex worker: $RL_OUT" ;; esac
   pass "a non-claude relaunch with no recorded session id is refused with a decision"
 }
 
@@ -260,6 +262,7 @@ test_harness_switch_needs_the_fresh_flag() {
   relaunch_case switch codex "" ""
   assert_refused_untouched "a harness switch without --fresh"
   case "$RL_OUT" in *"cannot continue a codex conversation"*) ;; *) fail "the decision must say a codex conversation cannot continue on claude: $RL_OUT" ;; esac
+  case "$RL_OUT" in *"Locate the conversation"*) fail "locating an id cannot help a harness switch: $RL_OUT" ;; esac
   pass "a harness switch is refused unless --fresh asks for a new conversation"
 }
 

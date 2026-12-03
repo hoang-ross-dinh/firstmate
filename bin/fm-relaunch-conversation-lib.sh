@@ -25,6 +25,10 @@ FM_RELAUNCH_UUID_RE='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 FM_RELAUNCH_CONV_ID=
 # shellcheck disable=SC2034
 FM_RELAUNCH_CONV_WHY=
+# 1 when the refusal is a missing Claude conversation, the only case where
+# recording a located id can help (read by the decision text).
+# shellcheck disable=SC2034
+FM_RELAUNCH_CONV_LOCATE=0
 
 # The Claude config root a launch uses: the pinned worker account's root, else
 # CLAUDE_CONFIG_DIR, else ~/.claude. fm-control and fm-spawn must agree on it,
@@ -120,6 +124,8 @@ fm_relaunch_conversation_check() {
   FM_RELAUNCH_CONV_ID=
   # shellcheck disable=SC2034
   FM_RELAUNCH_CONV_WHY=
+  # shellcheck disable=SC2034
+  FM_RELAUNCH_CONV_LOCATE=0
   if [ "$prior" != "$target" ]; then
     FM_RELAUNCH_CONV_WHY="the replacement runs on $target, which cannot continue a $prior conversation"
     return 1
@@ -137,6 +143,8 @@ fm_relaunch_conversation_check() {
       return 0
     fi
     FM_RELAUNCH_CONV_WHY="the recorded conversation $recorded has no file under $root/projects"
+    # shellcheck disable=SC2034
+    FM_RELAUNCH_CONV_LOCATE=1
     return 1
   fi
   if FM_RELAUNCH_CONV_ID=$(fm_relaunch_claude_find "$root" "$wt" "$gen"); then
@@ -146,6 +154,8 @@ fm_relaunch_conversation_check() {
   FM_RELAUNCH_CONV_ID=
   # shellcheck disable=SC2034
   FM_RELAUNCH_CONV_WHY="no conversation id is recorded and no conversation file for the folder was found under $root/projects"
+  # shellcheck disable=SC2034
+  FM_RELAUNCH_CONV_LOCATE=1
   return 1
 }
 
@@ -154,10 +164,19 @@ fm_relaunch_conversation_check() {
 # and its committed branch, then the ways forward. The committed branch is the
 # work that survives either way.
 fm_relaunch_conversation_decision() {
-  local id=$1 wt=$2 why=$3 fresh=$4 branch head
+  local id=$1 wt=$2 why=$3 fresh=$4 branch head n=1 options=
   branch=$(git -C "$wt" symbolic-ref --short -q HEAD 2>/dev/null) || branch=
   head=$(git -C "$wt" rev-parse --short HEAD 2>/dev/null) || head=unknown
   [ -n "$branch" ] || branch="(detached HEAD)"
+  # Recording an id only helps when a Claude conversation is what is missing;
+  # offering it for a harness switch or a non-Claude worker would be a dead end.
+  if [ "$FM_RELAUNCH_CONV_LOCATE" = 1 ]; then
+    options+="  $n. Locate the conversation, record it as claude_session=<id> in the task record, and relaunch again."$'\n'
+    n=$((n + 1))
+  fi
+  options+="  $n. Start a NEW worker from the instructions on disk, without the old conversation: $fresh"$'\n'
+  n=$((n + 1))
+  options+="  $n. Do nothing; the worker's committed work stays on the branch above."
   cat <<EOF
 decision needed: relaunch of $id refused because its conversation cannot be resumed: $why.
 No worker was started and the task record is unchanged.
@@ -165,8 +184,6 @@ No worker was started and the task record is unchanged.
   folder: $wt
   committed branch: $branch at $head
 Choose one:
-  1. Locate the conversation, record it as claude_session=<id> in the task record, and relaunch again.
-  2. Start a NEW worker from the instructions on disk, without the old conversation: $fresh
-  3. Do nothing; the worker's committed work stays on the branch above.
+$options
 EOF
 }

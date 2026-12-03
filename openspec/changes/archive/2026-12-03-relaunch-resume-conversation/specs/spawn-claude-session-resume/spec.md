@@ -73,6 +73,7 @@ Test: `tests/fm-spawn-claude-session-resume.test.sh` - test_relaunch_refuses_whe
 ### Requirement: Fresh start only on request
 WHEN a relaunch passes `--fresh`, the relaunch tool SHALL start a new conversation from the instructions on disk and, for claude, SHALL pass a new `--session-id` and record it.
 A relaunch without `--fresh` SHALL NOT start a new conversation.
+A Pi worker on Herdr SHALL keep passing the session its runtime bound, because a new session identity would freeze the pane's status.
 Test: `tests/fm-spawn-claude-session-resume.test.sh` - test_fresh_flag_starts_a_new_conversation
 
 #### Scenario: Explicit fresh start

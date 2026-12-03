@@ -264,7 +264,9 @@ run_spawn() {  # <case-dir> <args...>
   local dir=$1; shift
   # Same reason as run_control: a direct --relaunch of a conversation-less
   # synthetic worker must name its fresh start.
-  case " $* " in *' --relaunch '*) set -- "$@" --fresh ;; esac
+  if [ "${FM_TEST_RELAUNCH_RESUME:-0}" != 1 ]; then
+    case " $* " in *' --relaunch '*) set -- "$@" --fresh ;; esac
+  fi
   # A claude spawn pre-registers workspace trust in the launching user's own
   # store (bin/fm-claude-trust.sh), so it runs against a throwaway HOME;
   # without it this suite would write the developer's real ~/.claude.json.
@@ -3042,7 +3044,14 @@ test_herdr_relaunch_resumes_only_the_registered_pi_session() {
     # while process-info proves that its previous agent has exited.
     printf '{"result":{"agent":{"agent":"%s","agent_status":"idle","agent_session":{"kind":"path","value":"/tmp/pi-bound-session.jsonl"}}}}\n' \
       "$registered" > "$dir/fake/herdr-agent-registration"
-    out=$(run_spawn "$dir" "resume-$registered" --relaunch --harness pi) || rc=$?
+    # No --fresh here: this is the gate's one non-Claude path that may resume,
+    # so a runtime-recorded Pi session passes it and a foreign one is refused.
+    out=$(FM_TEST_RELAUNCH_RESUME=1 run_spawn "$dir" "resume-$registered" --relaunch --harness pi) || rc=$?
+    if [ "$registered" != pi ]; then
+      expect_code 3 "$rc" "a foreign adapter's session must not satisfy the resume gate"$'\n'"$out"
+      rc=0
+      out=$(run_spawn "$dir" "resume-$registered" --relaunch --harness pi) || rc=$?
+    fi
     expect_code 0 "$rc" "Herdr Pi relaunch should complete ($registered registration)"$'\n'"$out"
     command=$(cat "$dir/fake/launched-command")
     if [ "$registered" = pi ]; then

@@ -554,7 +554,9 @@
 #   harness resumes only a session reference its runtime recorded (Pi on Herdr)
 #   and is refused the same way without one. --fresh is the one explicit way to
 #   a new conversation: the relaunch then passes a new --session-id and records
-#   it. A secondmate, a raw launch command, and a first launch are unchanged.
+#   it (a Pi worker on Herdr still passes its runtime-bound session, or its pane
+#   status freezes). A secondmate, a raw launch command, and a first launch are
+#   unchanged.
 #   bin/fm-relaunch-conversation-lib.sh owns the finder and the decision text.
 # Worker tool exclusions:
 #   docs/configuration.md "Worker tool exclusions" owns config/crew-exclude-tools
