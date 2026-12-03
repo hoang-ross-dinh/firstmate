@@ -3039,7 +3039,12 @@ test_herdr_relaunch_resumes_only_the_registered_pi_session() {
     }
     dir=$HERDR_CASE_DIR
     rm -f "$dir/fake/herdr-stopped"
-    sed -i 's/^harness=claude$/harness=pi/' "$dir/home/state/resume-$registered.meta"
+    # Portable edit (BSD sed needs a suffix argument for -i), and a stub pi so the
+    # case needs no installed binary: the spawn only checks that one resolves.
+    sed 's/^harness=claude$/harness=pi/' "$dir/home/state/resume-$registered.meta" > "$dir/meta.pi" \
+      && mv "$dir/meta.pi" "$dir/home/state/resume-$registered.meta"
+    printf '#!/bin/sh\necho "pi 0.0.0"\n' > "$dir/fakebin/pi"
+    chmod +x "$dir/fakebin/pi"
     # Keep the pane's status authority registered to an existing Pi session,
     # while process-info proves that its previous agent has exited.
     printf '{"result":{"agent":{"agent":"%s","agent_status":"idle","agent_session":{"kind":"path","value":"/tmp/pi-bound-session.jsonl"}}}}\n' \
