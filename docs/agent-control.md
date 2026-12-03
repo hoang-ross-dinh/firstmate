@@ -72,6 +72,7 @@ A relaunch does take one session reference when the endpoint's own runtime recor
 A ship or scout relaunch resumes the worker's own conversation, or starts nothing and reports a decision (exit 3) before it stops the old agent.
 A Claude worker resumes the id in `claude_session=`, or the newest conversation file of its folder when the record holds none ([the task record field](configuration.md#claude-conversation-continuity-claude_session)).
 `relaunch --fresh` is the explicit request for a new conversation from the brief on disk, and nothing else starts one.
+The review-park resume takes the same flag (`bin/fm-park.sh resume <id> --trigger <text> --fresh`), so a mate chooses a fresh start per parked lane, and approval failover passes none, so a lane with no conversation refuses and reports a decision.
 
 ## Transactional relaunch
 

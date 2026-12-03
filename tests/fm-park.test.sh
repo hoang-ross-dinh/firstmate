@@ -902,6 +902,21 @@ test_failed_relaunch_keeps_record_and_stops_retrying() {
   pass "a failed relaunch keeps the park record, reports once, and waits for a manual resume"
 }
 
+# A mate chooses a fresh start per lane: resume --fresh reaches the relaunch, and
+# an ordinary resume does not carry it.
+test_resume_passes_fresh_only_when_asked() {
+  local w out
+  w=$(make_world resume-fresh "$GH_URL"); gh_fixture "$w/gh.1.json"; park_world "$w"
+  out=$(run_park "$w" resume lane --trigger "mate asked" --fresh 2>&1) || fail "resume-fresh: $out"
+  head -1 "$w/control.log" | grep -q "^lane relaunch --fresh --note-file " || fail "resume-fresh: no --fresh relaunch: $(cat "$w/control.log")"
+  w=$(make_world resume-plain "$GH_URL"); gh_fixture "$w/gh.1.json"; park_world "$w"
+  out=$(run_park "$w" resume lane --trigger "mate asked" 2>&1) || fail "resume-plain: $out"
+  head -1 "$w/control.log" | grep -q "^lane relaunch --note-file " || fail "resume-plain: relaunch carried an unrequested flag: $(cat "$w/control.log")"
+  rc=0; out=$(run_park "$w" resume lane --trigger x --bogus 2>&1) || rc=$?
+  [ "$rc" = 2 ] || fail "resume-bogus: expected usage exit 2, got $rc: $out"
+  pass "park resume passes --fresh to the relaunch only when asked"
+}
+
 test_closed_pr_is_reported_once() {
   local w out
   w=$(make_world closed "$GH_URL"); gh_fixture "$w/gh.1.json"; park_world "$w"
@@ -1224,6 +1239,7 @@ fm_test_run \
   test_tick_resumes_where_the_last_one_ran_out_of_time \
   test_quiet_parked_lane_and_approval_do_not_relaunch \
   test_failed_relaunch_keeps_record_and_stops_retrying \
+  test_resume_passes_fresh_only_when_asked \
   test_closed_pr_is_reported_once \
   test_tick_parks_clean_idle_lanes_only_when_opted_in \
   test_land_requires_opt_in_but_always_cleans_parked \

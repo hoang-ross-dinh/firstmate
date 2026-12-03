@@ -6,7 +6,7 @@
 # Usage:
 #   fm-park.sh gate <task-id> [--expect-head <sha>]
 #   fm-park.sh park <task-id>
-#   fm-park.sh resume <task-id> --trigger <text>
+#   fm-park.sh resume <task-id> --trigger <text> [--fresh]
 #   fm-park.sh land <task-id> [--if-eligible] [--detach]
 #   fm-park.sh tick
 #   fm-park.sh list
@@ -655,10 +655,20 @@ cmd_park() {
 
 cmd_resume() {
   local id=${1-} trigger pr head note out rc=0 rec
-  task_id_ok "$id" || die "usage: fm-park.sh resume <task-id> --trigger <text>" 2
+  local fresh=()
+  task_id_ok "$id" || die "usage: fm-park.sh resume <task-id> --trigger <text> [--fresh]" 2
   shift
-  [ "${1-}" = --trigger ] && [ -n "${2-}" ] || die "usage: fm-park.sh resume <task-id> --trigger <text>" 2
+  [ "${1-}" = --trigger ] && [ -n "${2-}" ] || die "usage: fm-park.sh resume <task-id> --trigger <text> [--fresh]" 2
   trigger=$2
+  shift 2
+  # --fresh is the mate's explicit request for a new conversation. Without it the
+  # relaunch resumes the worker's conversation or refuses (bin/fm-control.sh
+  # owns the rule), so a lane with none is reported rather than started fresh.
+  case "${1-}" in
+    '') ;;
+    --fresh) fresh=(--fresh) ;;
+    *) die "usage: fm-park.sh resume <task-id> --trigger <text> [--fresh]" 2 ;;
+  esac
   rec=$(record_path "$id")
   [ -f "$rec" ] || die "$id is not parked"
   lock_try "$(lane_lock "$id")" || die "another park action holds $id"
@@ -673,7 +683,7 @@ cmd_resume() {
   # Written before the launch, so the fresh worker's own reports always follow
   # it; while the record stays, crew state still reads the record, not this.
   status_append "$id" "working [at=$(date +%s)]: relaunched from review park: $trigger"
-  out=$(FM_HOME=$FM_HOME fm_run_timed "$ACTION_SECS" "$CONTROL_BIN" "$id" relaunch --note-file "$note" 2>&1) || rc=$?
+  out=$(FM_HOME=$FM_HOME fm_run_timed "$ACTION_SECS" "$CONTROL_BIN" "$id" relaunch "${fresh[@]}" --note-file "$note" 2>&1) || rc=$?
   if [ "$rc" -ne 0 ]; then
     record_write "$id" "pr=$pr" "head=$head" "parked_at=$(record_get "$id" parked_at)" \
       "slot_leased=$(record_get "$id" slot_leased)" "resume_error=$(date +%s)" || true
