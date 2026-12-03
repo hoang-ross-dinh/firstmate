@@ -306,7 +306,7 @@ a { color: inherit; text-decoration: none; }
   var COMMENT_LIMIT = 2000;
   var SHOWN = ["state", "title", "home", "repo", "hold_reason", "blockers", "pr_url",
     "issue_url", "note", "summary", "emoji", "theme", "reply_terms", "kind", "hold_kind",
-    "hold_until", "close", "on_hold", "links", "problem", "options"];
+    "hold_until", "close", "on_hold", "links", "problem", "context", "options"];
 
   var st = { iter: data.iteration, filter: "open", task: null, arrived: false, q: "" };
   var FILTERS = [["open", "Open"], ["changed", "Changed in this iteration"],
@@ -399,10 +399,10 @@ a { color: inherit; text-decoration: none; }
     });
     return rows;
   }
-  /* The filter text: every whitespace-separated word must appear, case-insensitively, in the title, summary, problem, theme, or any link code or link text the row shows. */
+  /* The filter text: every whitespace-separated word must appear, case-insensitively, in the title, summary, problem, context, theme, or any link code or link text the row shows. */
   function searchWords(q) { return String(q || "").toLowerCase().split(/\s+/).filter(Boolean); }
   function searchText(rev) {
-    var parts = [rev.title, rev.summary, rev.problem, rev.theme];
+    var parts = [rev.title, rev.summary, rev.problem, rev.context, rev.theme];
     xlinks(rev).forEach(function (l) { parts.push(l.code, l.text); });
     return parts.filter(function (p) { return typeof p === "string"; }).join("\n").toLowerCase();
   }
@@ -1150,15 +1150,23 @@ a { color: inherit; text-decoration: none; }
     if (hasRecap(rev)) badges.appendChild(badge("neutral", "Recap " + rev.theme));
     top.appendChild(badges);
     var problem = typeof rev.problem === "string" ? rev.problem.trim() : "";
-    /* With a problem the summary is the finding, so both blocks carry a label to tell them apart. */
+    var context = typeof rev.context === "string" ? rev.context.trim() : "";
+    /* Problem first, then Context, each under its own heading, so the captain reads what is wrong and what it rests on before the "Your call" panel that holds the options. */
     if (problem) {
       var pb = el("div", "rb-block");
       pb.appendChild(el("div", "rb-label", "Problem"));
       pb.appendChild(el("div", "", problem));
       top.appendChild(pb);
     }
+    if (context) {
+      var cb = el("div", "rb-block");
+      cb.appendChild(el("div", "rb-label", "Context"));
+      cb.appendChild(el("div", "", context));
+      top.appendChild(cb);
+    }
     if (rev.summary) {
-      if (problem) {
+      /* With a problem or context the summary is the finding, so every block carries a label to tell them apart. */
+      if (problem || context) {
         var fb = el("div", "rb-block");
         fb.appendChild(el("div", "rb-label", "Finding"));
         fb.appendChild(el("div", "", rev.summary));

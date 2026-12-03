@@ -2067,6 +2067,8 @@ test_a_bad_problem_or_option_publishes_nothing_and_names_the_field() {
   done <<BAD
 task a: problem must be|{"problem":3}
 task a: problem must be|{"problem":"$long_problem"}
+task a: context must be|{"context":3}
+task a: context must be|{"context":"$long_problem"}
 task a: options must be an array|{"options":"go"}
 task a: options must hold 6 items or fewer|{"options":[{"term":"1"},{"term":"2"},{"term":"3"},{"term":"4"},{"term":"5"},{"term":"6"},{"term":"7"}]}
 task a: options[0] must be an object|{"options":["go"]}
@@ -2093,6 +2095,28 @@ test_restore_keeps_problem_and_options_and_the_restored_recap_publishes_no_chang
   publish "$home" >/dev/null || fail "publishing the restored recap failed"
   tail -1 "$(log_of "$home")" | jq -e '.revisions == {}' >/dev/null || fail "the restored recap made a revision"
   pass "restore keeps the problem and the options, and the restored recap publishes no change"
+}
+
+test_context_is_stored_kept_cleared_and_restored_like_the_problem() {
+  local home
+  home=$(make_home ctx-store)
+  write_collect "$home" "[$(collected a queued "Task A")]"
+  write_recap "$home" "$(ask_recap '{"context":"Synthetic background the captain needs."}')"
+  publish "$home" >/dev/null || fail "a publish with a context failed"
+  tail -1 "$(log_of "$home")" | jq -e '.revisions.a.context == "Synthetic background the captain needs."' >/dev/null \
+    || fail "the context was not stored: $(tail -1 "$(log_of "$home")")"
+  write_recap "$home" '{"a":{"summary":"A later edit that leaves the context out."}}'
+  publish "$home" >/dev/null || fail "a publish that omits the context failed"
+  tail -1 "$(log_of "$home")" | jq -e '.revisions.a.context == "Synthetic background the captain needs."' >/dev/null \
+    || fail "an omitted context did not keep its last value"
+  home_run "$home" "$PUBLISH" restore "$home/restored.json" >/dev/null || fail "restore failed"
+  jq -e '.tasks.a.context == "Synthetic background the captain needs."' "$home/restored.json" >/dev/null \
+    || fail "restore dropped the context: $(cat "$home/restored.json")"
+  write_recap "$home" '{"a":{"context":""}}'
+  publish "$home" >/dev/null || fail "a publish clearing the context failed"
+  tail -1 "$(log_of "$home")" | jq -e '.revisions.a | has("context") | not' >/dev/null \
+    || fail "an empty context did not clear it"
+  pass "the context is stored, kept when omitted, restored, and cleared by an empty string"
 }
 
 # The panel of an ask that is held for the captain, with a problem, a summary, and two options.
@@ -2125,6 +2149,113 @@ test_the_panel_shows_problem_then_summary_then_each_option_with_its_meaning_and_
   printf '%s' "$out" | jq -e '.queued | length == 1 and (.[0].data | .selection == "go-a" and .question == "a")' >/dev/null \
     || fail "picking an option with a meaning did not queue its term: $(printf '%s' "$out" | jq -c .queued)"
   pass "the panel shows the problem, the summary, then each option with its meaning and next step"
+}
+
+test_the_panel_shows_problem_then_context_under_their_own_headings_above_the_call_with_no_options_list() {
+  local home board out
+  home=$(ask_panel_home ask-context '{"context":"Synthetic background for the choice."}')
+  board=$(refresh_board "$home")
+  out=$(render_task "$board" a)
+  printf '%s' "$out" | jq -e --arg p "$ASK_PROBLEM" '[.nodes[] | .text] | (index("Problem")) as $at | .[$at:] as $t
+    | [($t | index("Problem")), ($t | index($p)), ($t | index("Context")), ($t | index("Synthetic background for the choice.")), ($t | index("Finding")), ($t | index("Your call"))]
+    | all(. != null) and . == sort' >/dev/null \
+    || fail "the panel did not show Problem, Context, the summary, then Your call in that order: $(printf '%s' "$out" | all_text)"
+  # The options live only in the Your call panel, so no heading or label reads "Options".
+  printf '%s' "$out" | jq -e '[.nodes[] | .text] | map(select(test("^options?$"; "i"))) | length == 0' >/dev/null \
+    || fail "the panel showed a separate Options list: $(printf '%s' "$out" | all_text)"
+  printf '%s' "$out" | jq -e '[.nodes[] | select(.cls == "rb-opt__term") | .text] == ["go-a", "go-b"]' >/dev/null \
+    || fail "the Your call panel lost its options"
+  out=$(render "$board" "[$(fill_filter 'background for')]")
+  [ "$(printf '%s' "$out" | shown_tasks)" = '["a"]' ] || fail "the filter box did not match the context"
+  pass "the panel shows Problem then Context under their own headings above Your call, with no separate Options list"
+}
+
+test_a_context_with_no_problem_shows_only_the_context_heading_and_no_context_shows_none() {
+  local home board
+  home=$(make_home ctx-only)
+  entry 1 '["a","b"]' "{
+    \"a\": $(rev a queued "Task A" '{"summary":"The finding in one line.","context":"Synthetic background only."}'),
+    \"b\": $(rev b queued "Task B" "$(jq -c -n --arg p "$ASK_PROBLEM" '{summary: "The finding in one line.", problem: $p}')")}" > "$(log_of "$home")"
+  board=$(refresh_board "$home")
+  render_task "$board" a | jq -e '[.nodes[] | .text] | index("Context") != null and index("Problem") == null' >/dev/null \
+    || fail "a context with no problem did not show Context alone"
+  render_task "$board" b | jq -e '[.nodes[] | .text] | index("Problem") != null and index("Context") == null' >/dev/null \
+    || fail "a task with no context showed a Context heading"
+  pass "a context with no problem shows only the Context heading, and a task with no context shows none"
+}
+
+# --- the strict board rule ----------------------------------------------------
+
+STRICT_TEXT='A synthetic sentence that is comfortably longer than forty characters.'
+STRICT_OPTS='[{"term":"go","means":"Do it now.","next":"The worker starts."}]'
+
+# One open item that satisfies the rule, one that waits with no options and a thin
+# problem, one that is done and empty, and one that carries local paths.
+strict_home() {  # <name>
+  local home
+  home=$(make_home "$1")
+  write_collect "$home" "[$(collected a queued "Task A"), $(collected w queued "Task W" '{"waiting":true}'), $(collected d "done" "Task D"), $(collected p queued "Task P")]"
+  jq -c -n --arg t "$STRICT_TEXT" --argjson o "$STRICT_OPTS" '{
+    a: {problem: $t, context: $t},
+    w: {problem: "too short", options: [{term: "go", means: "", next: "n"}]},
+    d: {},
+    p: {problem: ($t + " See /Users/someone/file.md"), context: ($t + " Also ~/notes/x.txt"), summary: ("Summary at /Users/someone/x " + $t)}}' > "$home/recap-full.json"
+  jq -c '{schema: "fm-recap.v1", tasks: .}' "$home/recap-full.json" > "$home/recap.json"
+  printf '%s\n' "$home"
+}
+
+test_the_strict_rule_is_off_by_default_and_the_dry_run_lists_every_failing_open_item() {
+  local home out status=0
+  home=$(strict_home strict-off)
+  publish "$home" >/dev/null || fail "an unswitched strict rule refused a publish"
+  [ "$(wc -l < "$(log_of "$home")" | tr -d ' ')" = 1 ] || fail "the publish did not append one iteration"
+  out=$(home_run "$home" "$PUBLISH" check "$home/recap.json") || status=$?
+  [ "$status" = 1 ] || fail "the dry run did not exit 1 on failing items (exit $status): $out"
+  assert_contains "$out" "strict board rule: off" "the dry run states that the rule is off"
+  case "$out" in *"task a:"*) fail "a clean item was listed: $out" ;; esac
+  assert_contains "$out" "task w: problem holds 9 characters, the floor is 40" "the thin problem is named"
+  assert_contains "$out" "task w: context is missing" "the missing context is named"
+  assert_contains "$out" "task w: options[0].means is missing" "the option without a meaning is named"
+  assert_contains "$out" "task p: problem holds the local path /Users/someone/file.md" "the problem path is named"
+  assert_contains "$out" "task p: context holds the local path ~/notes/x.txt" "the context path is named"
+  assert_contains "$out" "task p: summary holds the local path /Users/someone/x" "the summary path is named"
+  case "$out" in *"task d:"*) fail "a done item was listed: $out" ;; esac
+  [ "$(wc -l < "$(log_of "$home")" | tr -d ' ')" = 1 ] || fail "the dry run appended an iteration"
+  pass "the strict rule is off by default, and the dry run lists every failing open item and skips a done one"
+}
+
+test_a_switched_on_strict_rule_refuses_the_publish_whole_naming_each_item_and_field() {
+  local home err status=0
+  home=$(strict_home strict-on)
+  mkdir -p "$home/config"
+  : > "$home/config/board-item-rule-strict"
+  err=$(publish "$home" 2>&1 >/dev/null) || status=$?
+  [ "$status" = 1 ] || fail "the publish was not refused (exit $status)"
+  assert_contains "$err" "task w: problem holds 9 characters, the floor is 40" "the refusal names the thin problem"
+  assert_contains "$err" "task w: context is missing" "the refusal names the missing context"
+  assert_contains "$err" "task p: problem holds the local path /Users/someone/file.md" "the refusal names the path"
+  case "$err" in *"task a:"*|*"task d:"*) fail "a passing or done item was named: $err" ;; esac
+  assert_contains "$err" "nothing was published" "the refusal says nothing was published"
+  [ ! -s "$(log_of "$home")" ] || fail "a refused publish wrote the log"
+  home_run "$home" "$PUBLISH" check --enforce "$home/recap.json" >/dev/null && fail "check --enforce passed while items fail"
+  pass "a switched on strict rule refuses the publish whole and names each failing item and field"
+}
+
+test_a_waiting_item_needs_one_to_six_complete_options_and_a_clean_board_publishes_under_the_rule() {
+  local home err status=0
+  home=$(make_home strict-clean)
+  mkdir -p "$home/config"
+  : > "$home/config/board-item-rule-strict"
+  write_collect "$home" "[$(collected w queued "Task W" '{"waiting":true}'), $(collected u queued "Task U")]"
+  jq -c -n --arg t "$STRICT_TEXT" '{schema: "fm-recap.v1", tasks: {w: {problem: $t, context: $t}, u: {problem: $t, context: $t, summary: "https://example.test/Users/x is a URL and not a path"}}}' > "$home/recap.json"
+  err=$(publish "$home" 2>&1 >/dev/null) || status=$?
+  [ "$status" = 1 ] || fail "a waiting item with no options was published"
+  assert_contains "$err" "task w: options are missing" "the waiting item is named"
+  case "$err" in *"task u:"*) fail "an item with a URL holding /Users/ was flagged: $err" ;; esac
+  jq -c -n --arg t "$STRICT_TEXT" --argjson o "$STRICT_OPTS" '{schema: "fm-recap.v1", tasks: {w: {problem: $t, context: $t, options: $o}, u: {problem: $t, context: $t}}}' > "$home/recap.json"
+  publish "$home" >/dev/null || fail "a clean board was refused under the strict rule"
+  [ "$(wc -l < "$(log_of "$home")" | tr -d ' ')" = 1 ] || fail "the clean publish did not append one iteration"
+  pass "a waiting item needs complete options, a URL is not a path, and a clean board publishes under the rule"
 }
 
 test_the_hold_reason_is_closed_by_default_and_opens_on_request() {
@@ -2972,6 +3103,12 @@ fm_test_run \
   test_a_bad_problem_or_option_publishes_nothing_and_names_the_field \
   test_restore_keeps_problem_and_options_and_the_restored_recap_publishes_no_change \
   test_the_panel_shows_problem_then_summary_then_each_option_with_its_meaning_and_next_step \
+  test_context_is_stored_kept_cleared_and_restored_like_the_problem \
+  test_the_panel_shows_problem_then_context_under_their_own_headings_above_the_call_with_no_options_list \
+  test_a_context_with_no_problem_shows_only_the_context_heading_and_no_context_shows_none \
+  test_the_strict_rule_is_off_by_default_and_the_dry_run_lists_every_failing_open_item \
+  test_a_switched_on_strict_rule_refuses_the_publish_whole_naming_each_item_and_field \
+  test_a_waiting_item_needs_one_to_six_complete_options_and_a_clean_board_publishes_under_the_rule \
   test_the_hold_reason_is_closed_by_default_and_opens_on_request \
   test_an_ask_that_is_not_held_still_shows_its_call_and_a_task_with_no_ask_shows_none \
   test_the_ask_warnings_flag_each_gap_and_leave_a_complete_ask_alone \

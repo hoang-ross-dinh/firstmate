@@ -23,6 +23,7 @@ printf '%s\n' "$*" >> "$STUB_LOG"
 case "${1-}" in
   read) printf '%s\n' "${STUB_READ:-[]}" ;;
   recap-path) printf '%s\n' "$STUB_RECAP_PATH" ;;
+  check) [ -z "${STUB_CHECK_OUT-}" ] || printf '%b\n' "$STUB_CHECK_OUT"; exit "${STUB_CHECK_EXIT:-0}" ;;
   publish) [ -z "${STUB_OUT-}" ] || printf '%b\n' "$STUB_OUT"; exit "${STUB_EXIT:-0}" ;;
 esac
 SH
@@ -215,7 +216,8 @@ test_no_publish_writes_the_file_and_never_calls_publish() {
   run_item LW --no-publish --summary quiet
   expect_code 0 "$STATUS" "no-publish"
   assert_equals '"quiet"' "$(field .alpha.summary)" "the edit is written"
-  assert_equals "" "$(cat "$STUB_LOG")" "publish was not called"
+  # The strict check runs on the candidate file even without a publish.
+  assert_equals "" "$(publish_calls)" "publish was not called"
   pass "--no-publish writes the file and never calls publish"
 }
 
@@ -535,6 +537,46 @@ test_problem_sets_clears_and_reads_stdin_and_a_too_long_one_exits_2() {
   pass "--problem sets, reads stdin, clears with an empty text, and refuses over 600 characters"
 }
 
+test_context_sets_clears_and_reads_stdin_and_a_too_long_one_exits_2() {
+  new_recap
+  local before long
+  run_item LW --context 'What the captain needs to read the problem.' --no-publish
+  expect_code 0 "$STATUS" "context text"
+  assert_equals '"What the captain needs to read the problem."' "$(field .alpha.context)" "the context is set"
+  STATUS=0
+  printf 'from stdin\nsecond line' | FM_RECAP_PUBLISH_BIN="$STUB" "$ITEM" "$RECAP" LW --context - --no-publish > "$OUT" 2> "$ERR" || STATUS=$?
+  expect_code 0 "$STATUS" "context from stdin"
+  assert_equals '"from stdin\nsecond line"' "$(field .alpha.context)" "stdin keeps its line breaks"
+  run_item LW --context '' --no-publish
+  expect_code 0 "$STATUS" "empty context"
+  assert_equals '""' "$(field .alpha.context)" "an empty text is stored so publish clears the field"
+  before=$(cat "$RECAP")
+  long=$(printf 'x%.0s' $(seq 1 601))
+  run_item LW --context "$long" --no-publish
+  expect_code 2 "$STATUS" "context over 600 characters"
+  assert_equals "$before" "$(cat "$RECAP")" "the file is unchanged"
+  pass "--context sets, reads stdin, clears with an empty text, and refuses over 600 characters"
+}
+
+test_a_strict_rule_refusal_leaves_the_file_unwritten_lists_the_failures_and_never_publishes() {
+  new_recap
+  local before
+  before=$(cat "$RECAP")
+  STUB_CHECK_EXIT=1 STUB_CHECK_OUT='task alpha: context is missing\ntask beta: problem is missing' \
+    run_item LW --problem 'A synthetic problem long enough to pass the floor.'
+  expect_code 1 "$STATUS" "an edit that leaves an open item failing the strict rule"
+  assert_equals "$before" "$(cat "$RECAP")" "the refused edit was not written"
+  assert_contains "$(cat "$ERR")" "task alpha: context is missing" "the first failing item is listed"
+  assert_contains "$(cat "$ERR")" "task beta: problem is missing" "every failing item is listed"
+  assert_equals "" "$(publish_calls)" "a refused edit never publishes"
+  assert_contains "$(cat "$STUB_LOG")" "check --enforce " "the candidate file went to the enforcing check"
+  # The check passes (rule off, or no open item failing), so the edit lands.
+  STUB_CHECK_EXIT=0 run_item LW --problem 'A synthetic problem long enough to pass the floor.' --no-publish
+  expect_code 0 "$STATUS" "an edit while the check passes"
+  assert_equals '"A synthetic problem long enough to pass the floor."' "$(field .alpha.problem)" "the edit landed"
+  pass "a strict rule refusal leaves the file unwritten, lists every failure, and never publishes"
+}
+
 test_option_given_once_or_more_replaces_the_whole_list_and_clear_options_empties_it() {
   new_recap
   run_item LW --option 'term=go-a,means=Fix it, then wait for the deploy.,next=The worker files a ticket.' --option 'term=go-b,means=Skip it.' --no-publish
@@ -770,6 +812,8 @@ fm_test_run \
   test_against_the_real_publish_the_default_file_is_the_one_publish_reads \
   test_against_the_real_publish_a_non_task_key_is_reported_and_a_task_key_is_not \
   test_problem_sets_clears_and_reads_stdin_and_a_too_long_one_exits_2 \
+  test_context_sets_clears_and_reads_stdin_and_a_too_long_one_exits_2 \
+  test_a_strict_rule_refusal_leaves_the_file_unwritten_lists_the_failures_and_never_publishes \
   test_option_given_once_or_more_replaces_the_whole_list_and_clear_options_empties_it \
   test_a_bad_option_or_a_conflicting_flag_exits_2_before_anything_is_written \
   test_an_ask_that_is_not_held_warns_on_stderr_and_a_held_or_finished_one_does_not \

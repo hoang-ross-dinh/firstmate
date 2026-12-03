@@ -44,6 +44,9 @@
 #   --problem <text>     Replace the problem: what is wrong or asked, and why it
 #                        matters, at most 600 characters. "-" reads it from stdin
 #                        and an empty text clears it.
+#   --context <text>     Replace the context: what the captain needs to know to read
+#                        the problem and choose, at most 600 characters. "-" reads
+#                        it from stdin and an empty text clears it.
 #   --option term=..,means=..[,next=..]
 #                        Repeatable. Given at least once, it REPLACES the whole
 #                        options list with 1 to 6 options. term is 1 to 64
@@ -107,6 +110,25 @@
 # file is already written when publish fails, so a retry is `fm-recap-publish.sh
 # publish <recap.json>`.
 #
+# THE STRICT BOARD RULE. It is built but switched off: it applies only while the
+# file config/board-item-rule-strict exists, which the captain's firstmate creates
+# after a clean dry run. While it is on, every open item of the backlogs must hold:
+#   - a problem and a context of 40 to 600 characters each;
+#   - while its task waits on the captain, 1 to 6 options, each with term, means,
+#     and next;
+#   - no local absolute path (starting with /Users/ or ~/) in its problem, context,
+#     or summary. A local file an item refers to is a References entry instead: a
+#     link of kind report whose code is <folder>/<file> (64 characters or fewer)
+#     and whose text is the absolute path, for example
+#     --add-link kind=report,code=data/report.md,text=/Users/me/home/data/x/report.md
+# A closed (done) item is skipped. When any open item breaks the rule, this command
+# refuses the edit, leaves the file as it was, and lists every failing item key
+# and field, and fm-recap-publish.sh publish publishes nothing on the same result.
+# The rule judges the whole board, so a new item has to carry its problem and
+# context in the same call that creates it. The dry run lists every open item that
+# would fail, whether or not the rule is on, and publishes nothing:
+#   fm-recap-publish.sh check [<file>]
+#
 # THE WARNINGS. publish builds revisions only for entries keyed by a task in the
 # backlog collection and drops any other key without a word, so such an edit reads
 # "changed: -" and the board shows nothing new. After a publish this command reads
@@ -126,7 +148,8 @@
 #      no selector or edit flag
 #
 # FM_RECAP_PUBLISH_BIN (tests only) replaces the fm-recap-publish.sh path. It
-# receives `publish <recap.json>` and `read`, and lets a test run with no board.
+# receives `publish <recap.json>`, `read`, and `check --enforce <file>`, and lets a
+# test run with no board.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -256,7 +279,7 @@ while [ "$#" -gt 0 ]; do
       shift; continue ;;
     --delete) DELETE=1; shift; continue ;;
     --show) SHOW=1; shift; continue ;;
-    --key|--new|--theme|--summary|--summary-file|--problem|--option|--answer-to|--answer-file|--close|--on-hold|--emoji|--reply-term|--add-link|--drop-link) ;;
+    --key|--new|--theme|--summary|--summary-file|--problem|--context|--option|--answer-to|--answer-file|--close|--on-hold|--emoji|--reply-term|--add-link|--drop-link) ;;
     *) fail 2 "unknown argument: $flag" ;;
   esac
   [ "$#" -ge 2 ] || fail 2 "$flag needs a value"
@@ -288,6 +311,10 @@ while [ "$#" -gt 0 ]; do
       [ "$value" != "-" ] || value=$(cat)
       [ "$(chars "$value")" -le 600 ] || fail 2 "--problem must be 600 characters or fewer"
       EDIT=$(jq -c --arg v "$value" '. + {problem: $v}' <<< "$EDIT") ;;
+    --context)
+      [ "$value" != "-" ] || value=$(cat)
+      [ "$(chars "$value")" -le 600 ] || fail 2 "--context must be 600 characters or fewer"
+      EDIT=$(jq -c --arg v "$value" '. + {context: $v}' <<< "$EDIT") ;;
     --option)
       option=$(parse_option "$value")
       err=$(jq -r '.err // empty' <<< "$option")
@@ -450,6 +477,14 @@ jq --indent 2 --arg k "$KEY" --argjson new "$IS_NEW" --argjson e "$EDIT" --argjs
       else . end)' "$RECAP" > "$tmp" || fail 1 "cannot apply the edit to $RECAP"
 jq -e --arg s "$RECAP_SCHEMA" --arg k "$KEY" '.schema == $s and (.tasks[$k] | type) == "object"' "$tmp" >/dev/null \
   || fail 1 "the edit produced an invalid recap file"
+# The strict board rule judges the candidate file, so a refused edit never lands.
+# check --enforce prints nothing while the rule is off.
+status=0
+out=$("$PUBLISH" check --enforce "$tmp" 2>&1) || status=$?
+if [ "$status" -ne 0 ]; then
+  printf '%s\n' "$out" >&2
+  fail 1 "the strict board rule is on and an open item breaks it, so the edit was not written"
+fi
 mv -f -- "$tmp" "$RECAP"
 THEME=$(jq -r --arg k "$KEY" '.tasks[$k].theme // "misc"' "$RECAP")
 printf 'fm-board-item: %s %s (theme %s)\n' "$([ "$IS_NEW" -eq 1 ] && echo created || echo edited)" "$KEY" "$THEME"

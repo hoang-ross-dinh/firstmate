@@ -19,6 +19,7 @@
 #   fm-recap-publish.sh path
 #   fm-recap-publish.sh recap-path
 #   fm-recap-publish.sh restore [<recap.json>] [--force]
+#   fm-recap-publish.sh check [--enforce] [<recap.json>]
 #
 # publish   Append exactly one iteration to the log, then build the board
 #           through `fm-bearings-board.sh build`, which owns the Lavish session
@@ -38,13 +39,19 @@
 # restore   Rebuild the recap file from the iteration log and print where it was
 #           written. It never appends an iteration and never builds the board.
 #           See THE RECAP FILE below.
+# check     The dry run of THE STRICT BOARD RULE below. It composes the entry that
+#           publish would append, appends nothing, builds no board, and lists every
+#           open item that would fail, one line per failing field, whether or not
+#           the rule is switched on. Exit 0 when none fails, 1 when any does.
+#           --enforce is the form bin/fm-board-item.sh calls before it writes an
+#           edit: it prints nothing and exits 0 while the rule is switched off.
 #
 # THE RECAP FILE. <recap.json> is optional for publish. Without it, publish reads
 # $DATA/recap.json, the gitignored data/ directory of the firstmate home, which
 # survives a reboot where a file under /tmp does not. An explicit path wins, and
 # bin/fm-board-item.sh uses the same default. restore writes the recap file from
 # the log: for each task in the newest iteration it takes the last stored revision
-# and keeps the first mate fields of that revision (summary, problem, options,
+# and keeps the first mate fields of that revision (summary, problem, context, options,
 # emoji, theme, reply_terms, close, on_hold, links). It refuses to replace a non-empty file
 # unless --force is given, because that file may hold edits not yet published.
 # The log cannot give back an answer, which a revision keeps only for its own
@@ -56,7 +63,7 @@
 #   { "schema": "fm-recap.v1",
 #     "tasks": { "<task-key>": { "summary": "...", "emoji": "...",
 #                                "theme": "LW", "reply_terms": ["merge"],
-#                                "problem": "...",
+#                                "problem": "...", "context": "...",
 #                                "options": [{ "term": "merge", "means": "...",
 #                                              "next": "..." }],
 #                                "close": "release",
@@ -95,6 +102,9 @@
 # chips, and a recap that still carries the line publishes no new revision.
 # problem is what is wrong or what is asked, and why it matters, in 1 to 3
 # sentences: a string of 600 characters or fewer, and an empty string clears it.
+# context is what the captain needs to know to read the problem and choose, in the
+# same form and with the same limit as problem. The board shows it under its own
+# heading right after the problem.
 # options is the list of answers the captain can give to a task that asks: 1 to 6
 # items of { term, means, next }. term is the exact reply term (1 to 64
 # characters), means says what the option does and what it costs (300 characters or
@@ -170,6 +180,19 @@
 # runs this one script, so the same rule covers main and secondmate tasks, and a
 # task key of the form "<home>:<id>" is named as such. refresh reads the log only,
 # so it neither refuses nor warns.
+#
+# THE STRICT BOARD RULE. It is built but switched off. It is on only while the
+# file config/board-item-rule-strict exists, and the captain's firstmate creates it
+# after a clean `check`. While it is on, every open item of the collected backlogs
+# must hold, as the revision will store them, a problem and a context of 40 to 600
+# characters each, and a task that waits on the captain must hold 1 to 6 options,
+# each with a term, a means, and a next. The problem, context, and summary of an
+# open item must also hold no local absolute path (one starting with /Users/ or
+# ~/): a file an item refers to is a References entry instead, a link of kind
+# report whose code is <folder>/<file> (64 characters or fewer) and whose text is
+# the absolute path. A done task is skipped. A publish that breaks the rule appends
+# nothing, builds no board, names each failing item key and field (and the path),
+# and exits 1. bin/fm-board-item.sh refuses its edit on the same result.
 #
 # THE BOARD PAYLOAD is fm-recap-board.v1: the last 30 iterations are navigable,
 # and every task carries all of its revisions in full, so the board renders each
@@ -390,6 +413,7 @@ validate_recap() {  # <recap.json>
           field("reply_terms"; type == "array" and ([.[] | isstr and length > 0 and length <= 64] | all);
             "must be an array of strings of 1 to 64 characters"),
           field("problem"; isstr and length <= 600; "must be a string of 600 characters or fewer"),
+          field("context"; isstr and length <= 600; "must be a string of 600 characters or fewer"),
           (if ($v | has("options")) then
              if ($v.options | type) != "array" then "task \($k): options must be an array"
              elif ($v.options | length) > 6 then "task \($k): options must hold 6 items or fewer"
@@ -508,9 +532,10 @@ compose_entry() {  # <entries.json> <collected.json> <recap.json>
               else ($mine.reply_terms // (if ($mine | has("options")) then [] else $old.reply_terms end) // []) end),
             close: ($mine.close // $old.close // "")
           }
-        # problem and options are stored only while set, like on_hold, so a task
-        # that never had them keeps its earlier revision unchanged.
+        # problem, context and options are stored only while set, like on_hold, so a
+        # task that never had them keeps its earlier revision unchanged.
         + (($mine.problem // $old.problem // "") as $p | if $p != "" then {problem: $p} else {} end)
+        + (($mine.context // $old.context // "") as $x | if $x != "" then {context: $x} else {} end)
         + (if ($opts | length) > 0 then {options: $opts} else {} end)
         # links are stored only when present, so a task without any keeps its
         # earlier revision unchanged.
@@ -561,6 +586,45 @@ check_context() {  # <entries.json> <collected.json> <entry-json>
        elif $n < $floor then "summary and problem hold \($n) characters, the floor is \($floor)"
        else empty end) as $why
     | "\(if $last[$k] == null then "refuse" else "warn" end) \($k) \($why)"' "$1"
+}
+
+# THE STRICT BOARD RULE, see the header. The switch is a file in the home's config,
+# so the captain's firstmate turns it on, and a worker cannot by editing code.
+strict_rule_on() { [ -e "$CONFIG/board-item-rule-strict" ]; }
+
+# Prints one line per failing field of an open task: "task <key>: <field> <why>".
+# It reads the stored revision after this publish, like the context gate, so a
+# field the recap file omits is judged by the value it keeps. The path pattern
+# skips a match inside a URL (the character before it is a slash) or a longer word.
+check_strict() {  # <entries.json> <collected.json> <entry-json>
+  jq -r --argjson floor "$CONTEXT_FLOOR" --argjson entry "$3" --slurpfile collected "$2" '
+    def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
+    def text($rev; $f): (($rev[$f] // "") | if type == "string" then trim else "" end);
+    (reduce (.[] | .revisions | to_entries[]) as $r ({}; .[$r.key] = $r.value)) as $last
+    | ($last + $entry.revisions) as $now
+    | $collected[0].tasks[]
+    | select(.state != "done")
+    | . as $t | .key as $k
+    | ($now[$k] // {}) as $rev
+    | (
+        (["problem", "context"][] | . as $f | text($rev; $f) | length as $n
+          | if $n == 0 then "task \($k): \($f) is missing"
+            elif $n < $floor then "task \($k): \($f) holds \($n) characters, the floor is \($floor)"
+            elif $n > 600 then "task \($k): \($f) holds \($n) characters, the limit is 600"
+            else empty end),
+        (if $t.waiting then
+           (($rev.options // []) as $o
+            | if ($o | length) == 0 then "task \($k): options are missing, an item that waits on the captain needs 1 to 6"
+              else ($o | to_entries[]) as $e
+                | (["term", "means", "next"][] | . as $f
+                   | if (($e.value[$f] // "") | trim | length) == 0
+                     then "task \($k): options[\($e.key)].\($f) is missing" else empty end)
+              end)
+         else empty end),
+        (["summary", "problem", "context"][] | . as $f | text($rev; $f)
+          | [scan("(?:^|[^A-Za-z0-9_.~/-])((?:/Users/|~/)[^\\s)\\]\"`\u0027,;]*)")][] | .[0] as $path
+          | "task \($k): \($f) holds the local path \($path), so add a References entry (link kind=report, code <folder>/<file>, text the absolute path) and drop the path from the text")
+      )' "$1"
 }
 
 # --- board payload ------------------------------------------------------------
@@ -657,7 +721,7 @@ run_build() {  # <board.json>
 }
 
 command_publish() {
-  local recap=${1:-$RECAP_DEFAULT} work entries collected entry board out iteration themes waiting url context
+  local recap=${1:-$RECAP_DEFAULT} work entries collected entry board out iteration themes waiting url context strict
   [ "$#" -le 1 ] || { usage >&2; exit 2; }
   command -v jq >/dev/null 2>&1 || fail "jq is required"
   [ -f "$recap" ] || fail "recap data does not exist: $recap (rebuild it from the log with: fm-recap-publish.sh restore)"
@@ -684,6 +748,17 @@ command_publish() {
       printf '%s\n' "$context" | sed -n 's/^refuse \([^ ]*\) \(.*\)$/fm-recap-publish: task \1: \2/p' >&2
       rm -rf -- "$work"
       fail "a new task needs a summary or problem of at least $CONTEXT_FLOOR characters, so nothing was published"
+    fi
+  fi
+  # The strict rule is the whole board's, so a publish that leaves any open item
+  # failing is refused whole, naming each item, before the log or the board change.
+  if strict_rule_on; then
+    strict=$(check_strict "$entries" "$collected" "$entry") \
+      || { rm -rf -- "$work"; fail "cannot check the strict board rule"; }
+    if [ -n "$strict" ]; then
+      printf '%s\n' "$strict" | sed 's/^/fm-recap-publish: /' >&2
+      rm -rf -- "$work"
+      fail "the strict board rule is on and an open item breaks it, so nothing was published"
     fi
   fi
   # The new entry joins the readable entries so the board shows this iteration.
@@ -720,6 +795,43 @@ command_refresh() {
   printf 'iteration: %s\nurl: %s\n' "$entries" "$(printf '%s\n' "$out" | tail -1)"
 }
 
+# The dry run of the strict board rule, and its enforcing form for fm-board-item.sh.
+command_check() {  # [--enforce] [<recap.json>]
+  local enforce=0 recap=$RECAP_DEFAULT arg work entry found state
+  for arg in "$@"; do
+    case "$arg" in
+      --enforce) enforce=1 ;;
+      -*) usage >&2; exit 2 ;;
+      *) [ "$recap" = "$RECAP_DEFAULT" ] || { usage >&2; exit 2; }; recap=$arg ;;
+    esac
+  done
+  # Off means no output and no backlog read, so an edit never pays for a rule the
+  # captain has not switched on.
+  if [ "$enforce" -eq 1 ] && ! strict_rule_on; then return 0; fi
+  command -v jq >/dev/null 2>&1 || fail "jq is required"
+  [ -f "$recap" ] || fail "recap data does not exist: $recap (rebuild it from the log with: fm-recap-publish.sh restore)"
+  jq empty "$recap" 2>/dev/null || fail "recap data is not valid JSON: $recap"
+  validate_recap "$recap" || fail "recap data does not satisfy $RECAP_SCHEMA: $recap"
+  work=$(mktemp -d "${TMPDIR:-/tmp}/fm-recap-publish.XXXXXX") || fail "cannot stage the check"
+  load_ticket_derivation
+  read_log > "$work/entries.json" || { rm -rf -- "$work"; fail "cannot read the iteration log"; }
+  collect > "$work/collected.json" || { rm -rf -- "$work"; fail "cannot collect the backlogs"; }
+  entry=$(compose_entry "$work/entries.json" "$work/collected.json" "$recap") \
+    || { rm -rf -- "$work"; fail "cannot compose the iteration entry"; }
+  found=$(check_strict "$work/entries.json" "$work/collected.json" "$entry") \
+    || { rm -rf -- "$work"; fail "cannot check the strict board rule"; }
+  rm -rf -- "$work"
+  state=off
+  ! strict_rule_on || state=on
+  [ "$enforce" -eq 1 ] || printf 'strict board rule: %s\n' "$state"
+  if [ -z "$found" ]; then
+    [ "$enforce" -eq 1 ] || printf 'no open item breaks the strict board rule\n'
+    return 0
+  fi
+  printf '%s\n' "$found"
+  return 1
+}
+
 # Rebuild the recap file from the log. The newest iteration names the tasks still
 # on the board, and the last revision of each holds the first mate fields, so a
 # replay is one pass that keeps the latest revision per key.
@@ -748,6 +860,7 @@ command_restore() {
          | {key: $k, value: ({summary: (.summary // ""), emoji: (.emoji // ""), theme: (.theme // "misc"),
                               reply_terms: (.reply_terms // [])}
              + (if (.problem // "") != "" then {problem} else {} end)
+             + (if (.context // "") != "" then {context} else {} end)
              + (if (.options // []) | length > 0 then {options} else {} end)
              + (if (.close // "") != "" then {close} else {} end)
              + (if (.on_hold // "") != "" then {on_hold} else {} end)
@@ -774,6 +887,7 @@ case "${1-}" in
   path) printf '%s\n' "$LOG" ;;
   recap-path) printf '%s\n' "$RECAP_DEFAULT" ;;
   restore) shift; command_restore "$@" ;;
+  check) shift; command_check "$@" ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;
 esac
