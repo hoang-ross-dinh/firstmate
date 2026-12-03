@@ -1,7 +1,7 @@
 ---
 name: pc-restart
 description: Load before a planned PC restart to decide whether restarting is safe, and after any restart, planned or not, that closed worker windows or session processes.
-user-invocable: false
+user-invocable: true
 metadata:
   internal: true
 ---
