@@ -9,7 +9,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | --- | --- |
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
-| Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Claude auto-compact window](#claude-auto-compact-window-configclaude-crew-autocompact-window), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
+| Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Claude auto-compact window](#claude-auto-compact-window-configclaude-crew-autocompact-window), [crew default agent](#crew-default-agent-configcrew-default-agent), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
@@ -1755,16 +1755,32 @@ The primary session and other harnesses never receive the variable.
 A secondmate launch takes the value from the primary home that spawns or relaunches it, because the secondmate's own home holds no copy.
 An absent file leaves the launch unchanged.
 Any other content or an unreadable file refuses the spawn before any endpoint, worktree, or task record exists, and the diagnostic names the file and the accepted range.
-The file is read on every spawn and relaunch and is not inherited into secondmate homes.
+The file is read on every spawn and relaunch.
+It is inherited into secondmate homes under the primary-authoritative contract in `secondmate-provisioning`, so a secondmate's own workers read the same value, and an absent primary file removes the copy.
 
-A per-spawn `--autocompact-window <n>` flag on `bin/fm-spawn.sh` sets the window for one Claude ship or scout launch, for example a long-running interview worker that must not compact early.
+Every worker runs on the file's window, and only a griller, which is a scout, gets a larger one.
+A per-spawn `--autocompact-window <n>` flag on `bin/fm-spawn.sh` therefore sets the window for one Claude scout launch, for example a long-running interview worker that must not compact early.
+A new ship spawn refuses the flag.
 It takes the same integer from 100000 to 1000000 and refuses any other value with a diagnostic that names the flag and the accepted range.
 The precedence is the flag, then the config file, then no variable.
 The launch line carries the value explicitly, so it also beats a value the worker inherits from the tmux server environment.
-The flag is refused on secondmate launches, whose only source is the file, and on a non-Claude harness, which never receives the variable.
-The value is recorded in the task record as `autocompact_window=` only when the flag (or an earlier recorded flag) supplied it, and a relaunch replays it.
-A relaunch refuses the flag, like the other recorded launch values, and one that switches to a non-Claude harness drops the recorded value.
+The flag is also refused on secondmate launches, whose only source is the file, and on a non-Claude harness, which never receives the variable.
+The value is recorded in the task record as `autocompact_window=` only when the flag supplied it.
+A scout relaunch without the flag replays the recorded value.
+A ship relaunch without the flag ignores a recorded value, drops it from the record, and takes the file.
+`bin/fm-promote.sh` also drops the recorded value when a scout becomes a ship.
+A relaunch onto a non-Claude harness drops the recorded value.
+`bin/fm-control.sh <task-id> relaunch --autocompact-window <n>` relaunches a Claude ship or scout on that window and records it in place of any earlier value.
+`fm-control` checks the value, the kind, and the harness before it stops the old agent.
 A window that came from the config file is never recorded, so editing the file still reaches the next relaunch.
+
+## Crew default agent (config/crew-default-agent)
+
+The optional local, gitignored `config/crew-default-agent` holds one plain agent name, for example `fm-coder`, whitespace-trimmed.
+When a new Claude ship is spawned with no `--agent` and the home holds the file, `bin/fm-spawn.sh` runs that agent as the worker's main agent and records `agent=` in the task record, exactly like an explicit `--agent`.
+Scouts, relaunches (which keep the recorded agent), other harnesses, raw launch commands, and an explicit `--agent` (including the dispatch profile's) are unchanged.
+Any content that is not a plain agent name, or an unreadable file, refuses the spawn before any record exists.
+The file is inherited into secondmate homes under the primary-authoritative contract in `secondmate-provisioning`.
 
 ## Claude conversation continuity (`claude_session`)
 

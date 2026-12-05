@@ -389,11 +389,15 @@ $launch") \
   pass "relaunch rebuilds the compact-adviser switch for the replacement agent in both allowlist postures"
 }
 
-# A relaunch replays a recorded --autocompact-window, a config-file window is
-# never recorded, and the replacement agent starts
-# with the explicit value even when the pane carries a different one.
-relaunch_autocompact_case() {  # <name> <recorded-line-or-empty> <config-or-empty>
-  local name=$1 recorded=$2 config=$3 dir home proj wt id launch preamble seen out status
+# A scout relaunch replays a recorded --autocompact-window, a ship relaunch
+# ignores and drops one, a --autocompact-window passed to the relaunch replaces
+# the record for either kind, a config-file window is never recorded, and the
+# replacement agent starts with the explicit value even when the pane carries a
+# different one.
+relaunch_autocompact_case() {  # <name> <recorded-or-empty> <config-or-empty> [kind] [relaunch-window]
+  local name=$1 recorded=$2 config=$3 kind=${4:-ship} flag=${5:-} dir home proj wt id launch preamble seen out status
+  local extra=()
+  [ -z "$flag" ] || extra=(--autocompact-window "$flag")
   id="relaunch-ac-$name-a1"
   dir="$TMP_ROOT/relaunch-ac-$name"
   home="$dir/home"
@@ -416,9 +420,11 @@ relaunch_autocompact_case() {  # <name> <recorded-line-or-empty> <config-or-empt
     echo "worktree=$wt"
     echo "project=$proj"
     echo "harness=claude"
-    echo "kind=ship"
-    echo "mode=no-mistakes"
-    echo "yolo=off"
+    echo "kind=$kind"
+    if [ "$kind" = ship ]; then
+      echo "mode=no-mistakes"
+      echo "yolo=off"
+    fi
     echo "tasktmp=$dir/tasktmp"
     echo "model=default"
     echo "effort=default"
@@ -430,7 +436,7 @@ relaunch_autocompact_case() {  # <name> <recorded-line-or-empty> <config-or-empt
   out=$(env PATH="$dir/fakebin:$PATH" FM_HOME="$home" FM_FAKE_DIR="$dir/fake" FM_FAKE_AGENT_CMD=claude \
     HOME="$dir/user-home" CLAUDE_CONFIG_DIR='' FM_SPAWN_NO_GUARD=1 \
     FM_CONTROL_POLL=0.01 FM_CONTROL_EXIT_WAIT=0.05 FM_CONTROL_LAUNCH_WAIT=0.05 \
-    "$CONTROL" "$id" relaunch --fresh --note 'replacement continues the same task' 2>&1)
+    "$CONTROL" "$id" relaunch --fresh ${extra[@]+"${extra[@]}"} --note 'replacement continues the same task' 2>&1)
   status=$?
   expect_code 0 "$status" "relaunch ($name) should succeed: $out"
   launch=$(grep ' claude --' "$dir/fake/literal" | tail -1)
@@ -447,9 +453,9 @@ $launch") \
 }
 
 test_relaunch_replays_the_autocompact_window_flag() {
-  # Recorded flag value beats the config file and the ambient pane value.
-  relaunch_autocompact_case replay 700000 350000
-  assert_equals 700000 "$RELAUNCH_AC_SEEN" "a relaunch must replay the recorded window over the config file and the pane value"
+  # A scout replays the recorded flag value over the config file and the ambient pane value.
+  relaunch_autocompact_case replay 700000 350000 scout
+  assert_equals 700000 "$RELAUNCH_AC_SEEN" "a scout relaunch must replay the recorded window over the config file and the pane value"
   grep -qx 'autocompact_window=700000' "$RELAUNCH_AC_META" || fail "the replayed window must stay in meta"
   # No recorded flag: the config file applies and is not recorded.
   relaunch_autocompact_case config "" 350000
@@ -459,7 +465,29 @@ test_relaunch_replays_the_autocompact_window_flag() {
   relaunch_autocompact_case none "" ""
   assert_equals 300000 "$RELAUNCH_AC_SEEN" "with no flag and no file the launch must not touch the window"
   ! grep -q 'autocompact_window' "$RELAUNCH_AC_META" || fail "no window means no record"
-  pass "a relaunch replays the recorded --autocompact-window and never records a config window"
+  pass "a scout relaunch replays the recorded --autocompact-window and no relaunch records a config window"
+}
+
+# A ship that carries a stale recorded window (a promoted griller, or a flag
+# recorded before the captain rule) falls back to the home file and loses the record.
+test_ship_relaunch_ignores_a_recorded_autocompact_window() {
+  relaunch_autocompact_case ship-stale 700000 350000 ship
+  assert_equals 350000 "$RELAUNCH_AC_SEEN" "a ship relaunch must ignore the recorded window and take the config file"
+  ! grep -q 'autocompact_window' "$RELAUNCH_AC_META" || fail "a ship relaunch must drop the stale recorded window"
+  pass "a ship relaunch ignores and drops a recorded auto-compact window"
+}
+
+# fm-control relaunch --autocompact-window launches with that value and records
+# it in place of any earlier one, for a scout and for a ship.
+test_relaunch_flag_replaces_the_recorded_autocompact_window() {
+  local kind
+  for kind in scout ship; do
+    relaunch_autocompact_case "flag-$kind" 700000 350000 "$kind" 400000
+    assert_equals 400000 "$RELAUNCH_AC_SEEN" "a $kind relaunch flag must launch with the flag value"
+    grep -qx 'autocompact_window=400000' "$RELAUNCH_AC_META" || fail "a $kind relaunch flag must be recorded"
+    [ "$(grep -c '^autocompact_window=' "$RELAUNCH_AC_META")" = 1 ] || fail "the flag must replace the earlier $kind record"
+  done
+  pass "a relaunch --autocompact-window launches with the value and replaces the record for a scout and a ship"
 }
 
 # A command-prefix assignment only covers the first simple command. A raw
@@ -532,6 +560,8 @@ $brief"
 
 test_launch_preserves_literal_home_and_brief_paths
 test_relaunch_replays_the_autocompact_window_flag
+test_ship_relaunch_ignores_a_recorded_autocompact_window
+test_relaunch_flag_replaces_the_recorded_autocompact_window
 test_ship_allowlist_absent
 test_ship_allowlist_enabled
 test_launch_command_carries_the_switch_without_the_pane_export

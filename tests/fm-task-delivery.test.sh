@@ -280,6 +280,25 @@ test_promote_requires_and_records_the_delivery_contract() {
 # the base to return to. Local-only, a home without the flag, a project without
 # an origin remote (which spawn never moves off its slot's HEAD), and a named
 # base keep their wording.
+# A scout's larger auto-compact window (a griller's) must not outlive the
+# promotion: the promoted ship takes the home's window on its next relaunch.
+test_promote_drops_the_recorded_autocompact_window() {
+  local home meta out status
+  home="$TMP_ROOT/promote-window/home"
+  mkdir -p "$home/state"
+  meta="$home/state/promote-w1.meta"
+  write_brief "$home" promote-w1
+  printf 'window=fm-promote-w1\nkind=scout\nworktree=/tmp/wt\nautocompact_window=700000\nmodel=default\n' > "$meta"
+
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" promote-w1 --mode direct-PR --yolo off 2>&1)
+  status=$?
+  expect_code 0 "$status" "promotion of a scout with a recorded window should succeed"$'\n'"$out"
+  assert_grep 'kind=ship' "$meta" "promotion did not make the task a ship"
+  assert_no_regex '^autocompact_window=' "$meta" "promotion kept the scout's recorded auto-compact window"
+  assert_grep 'model=default' "$meta" "promotion must keep the unrelated record lines"
+  pass "fm-promote: promotion drops the recorded auto-compact window and keeps the rest of the record"
+}
+
 test_promote_names_origin_for_a_publishing_mode_in_an_opted_in_home() {
   local flag remote mode rec home proj fakebin id instructions out status
   for flag in on off; do
@@ -1980,6 +1999,7 @@ test_spawn_refuses_a_brief_mode_mismatch
 test_spawn_notices_a_rigor_downgrade_against_the_registry
 test_scout_records_no_delivery_posture
 test_promote_requires_and_records_the_delivery_contract
+test_promote_drops_the_recorded_autocompact_window
 test_promote_names_origin_for_a_publishing_mode_in_an_opted_in_home
 test_promote_refuses_a_symlinked_task_record
 test_promotion_delivers_the_real_definition_of_done

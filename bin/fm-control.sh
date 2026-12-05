@@ -6,6 +6,7 @@
 #        fm-control.sh <task-id> exit
 #        fm-control.sh <task-id> relaunch [--fresh] [--harness <name>] [--model <name>]
 #                                         [--effort <level>] [--account <entry>]
+#                                         [--autocompact-window <tokens>]
 #                                         (--note <text> | --note-file <path>)
 #
 # Why this exists, and how it differs from fm-send.sh. bin/fm-send.sh is the
@@ -89,6 +90,15 @@
 #              keeps the account its record names, and
 #              only an explicit --account <entry> moves it to another
 #              declared one, checked here the same way.
+#              --autocompact-window <tokens> (one integer from 100000 to
+#              1000000) launches a Claude ship or scout replacement on that
+#              Claude auto-compact window and records it as autocompact_window=
+#              in the task record, replacing any earlier recorded value. It is
+#              checked here, before the old agent stops, and refused for a
+#              secondmate and for a replacement that is not Claude. A ship
+#              relaunched without it takes the home's
+#              config/claude-crew-autocompact-window; a scout replays its
+#              recorded value (bin/fm-spawn.sh owns the window rules).
 #              A replacement omp secondmate likewise passes its per-secondmate
 #              omp profile pin (bin/fm-omp-profile-lib.sh) before the old agent
 #              stops.
@@ -283,6 +293,8 @@ NEW_HARNESS=
 NEW_MODEL=
 NEW_EFFORT=
 NEW_ACCOUNT=
+NEW_AUTOCOMPACT=
+AUTOCOMPACT_SET=0
 HARNESS_SET=0
 MODEL_SET=0
 EFFORT_SET=0
@@ -301,6 +313,7 @@ for control_arg in "$@"; do
       model) NEW_MODEL=$control_arg; MODEL_SET=1 ;;
       effort) NEW_EFFORT=$control_arg; EFFORT_SET=1 ;;
       account) NEW_ACCOUNT=$control_arg; ACCOUNT_SET=1 ;;
+      autocompact_window) NEW_AUTOCOMPACT=$control_arg; AUTOCOMPACT_SET=1 ;;
       note) NOTE=$control_arg; NOTE_SET=1 ;;
       note_file)
         [ -f "$control_arg" ] || die "--note-file '$control_arg' is not a readable file"
@@ -320,6 +333,8 @@ for control_arg in "$@"; do
     --effort=*) NEW_EFFORT=${control_arg#--effort=}; EFFORT_SET=1 ;;
     --account) control_want_value=account ;;
     --account=*) NEW_ACCOUNT=${control_arg#--account=}; ACCOUNT_SET=1 ;;
+    --autocompact-window) control_want_value=autocompact_window ;;
+    --autocompact-window=*) NEW_AUTOCOMPACT=${control_arg#--autocompact-window=}; AUTOCOMPACT_SET=1 ;;
     --fresh) FRESH=1 ;;
     --note) control_want_value=note ;;
     --note=*) NOTE=${control_arg#--note=}; NOTE_SET=1 ;;
@@ -340,6 +355,18 @@ fi
 if [ "$VERB" != relaunch ]; then
   [ "$HARNESS_SET" = 0 ] && [ "$MODEL_SET" = 0 ] && [ "$EFFORT_SET" = 0 ] && [ "$ACCOUNT_SET" = 0 ] && [ "$NOTE_SET" = 0 ] && [ "$FRESH" = 0 ] \
     || die "--harness, --model, --effort, --account, --note, and --fresh apply to 'relaunch' only"
+  [ "$AUTOCOMPACT_SET" = 0 ] || die "--autocompact-window applies to 'relaunch' only"
+fi
+# The same 100000-1000000 range bin/fm-spawn.sh enforces. Checked here too
+# because the spawn runs only after the old agent stopped, and a refusal then
+# would leave the task with no agent.
+if [ "$AUTOCOMPACT_SET" = 1 ]; then
+  case "$NEW_AUTOCOMPACT" in
+    ''|*[!0-9]*) die "--autocompact-window holds '$NEW_AUTOCOMPACT'; accepted values are one integer token count from 100000 to 1000000" ;;
+  esac
+  { [ "${#NEW_AUTOCOMPACT}" -le 7 ] && [ "$((10#$NEW_AUTOCOMPACT))" -ge 100000 ] && [ "$((10#$NEW_AUTOCOMPACT))" -le 1000000 ]; } \
+    || die "--autocompact-window holds '$NEW_AUTOCOMPACT'; accepted values are one integer token count from 100000 to 1000000"
+  NEW_AUTOCOMPACT=$((10#$NEW_AUTOCOMPACT))
 fi
 [ "$ACCOUNT_SET" = 0 ] || [ -n "$NEW_ACCOUNT" ] || die "--account requires a non-empty value"
 [ "$HARNESS_SET" = 0 ] || [ -n "$NEW_HARNESS" ] || die "--harness requires a non-empty value"
@@ -1100,6 +1127,12 @@ resolve_relaunch_profile() {
   # signed out must refuse here, while nothing has changed yet.
   # Under a declared Claude or Codex account list, the replacement stays on
   # the account the task records unless --account explicitly moves it.
+  # A window flag the launch owner would refuse must refuse here too, while the
+  # old agent is still running.
+  if [ "$AUTOCOMPACT_SET" = 1 ]; then
+    [ "$KIND" != secondmate ] || die "--autocompact-window is for claude ship and scout launches, never a secondmate"
+    [ "$TARGET_HARNESS" = claude ] || die "--autocompact-window requires --harness claude"
+  fi
   local account_model=$TARGET_MODEL account_mate=
   [ "$account_model" != default ] || account_model=
   [ "$KIND" != secondmate ] || account_mate=$ID
@@ -1301,6 +1334,7 @@ do_relaunch() {
   [ "$TARGET_MODEL" = default ] || spawn_args+=(--model "$TARGET_MODEL")
   [ "$TARGET_EFFORT" = default ] || spawn_args+=(--effort "$TARGET_EFFORT")
   [ -z "$TARGET_ACCOUNT" ] || spawn_args+=(--account "$TARGET_ACCOUNT")
+  [ "$AUTOCOMPACT_SET" = 0 ] || spawn_args+=(--autocompact-window "$NEW_AUTOCOMPACT")
   if FM_CONTROL_RELAUNCH_TX="$RELAUNCH_TX" \
       "$SCRIPT_DIR/fm-spawn.sh" "${spawn_args[@]}" >/dev/null; then
     RELAUNCH_META_PUBLISHED=1

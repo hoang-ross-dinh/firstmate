@@ -399,7 +399,9 @@ fi
 BRIEF_REPLACEMENT=
 
 TMP="$STATE/.$ID.meta.promote.${BASHPID:-$$}"
-grep -v -e '^kind=' -e '^mode=' -e '^yolo=' -e '^branch=' -e '^upstream_consent=' "$META" > "$TMP"
+# autocompact_window= is dropped because a scout's larger window (a griller's)
+# must not outlive the promotion: a ship takes the home's window on relaunch.
+grep -v -e '^kind=' -e '^mode=' -e '^yolo=' -e '^branch=' -e '^upstream_consent=' -e '^autocompact_window=' "$META" > "$TMP"
 {
   echo "kind=ship"
   echo "mode=$MODE"

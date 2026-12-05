@@ -125,6 +125,12 @@
 #   directory, the worktree's .claude/agents, and each installed plugin's
 #   agents/). Refused
 #   on --secondmate, on a raw launch command, and on any harness but claude.
+#   config/crew-default-agent holds one agent name. WHEN a new Claude ship is
+#   spawned with no --agent and the home holds the file, that agent is used and
+#   recorded as agent= like an explicit one, so the same refusals apply. Scouts,
+#   relaunches (which keep the recorded agent), other harnesses, raw launch
+#   commands, and an explicit --agent are unchanged. The file holds only a
+#   plain name, and any other content refuses the spawn before any record exists.
 #   --model <name> and --effort <low|medium|high|xhigh|max|ultra> are concrete profile
 #   axes chosen by firstmate at intake. They are only threaded into harnesses whose
 #   installed CLIs were verified to support that axis; unsupported axes are omitted
@@ -530,16 +536,23 @@
 #   secondmate gets the spawning (primary) home's value, since its own home
 #   holds no copy. Other harnesses are unchanged, and an absent file leaves the
 #   launch byte-identical. Any other content, or an unreadable file, refuses the
-#   spawn before any endpoint, worktree, or record exists. The file is not
-#   inherited into secondmate homes.
-#   --autocompact-window <tokens> sets the same variable for one claude ship or
-#   scout launch and wins over the file (flag, then file, then none). It takes
-#   the same 100000-1000000 integer, and anything else refuses the spawn. It is
-#   refused on a secondmate (the file is its only source) and on a non-claude
-#   harness. The value is recorded as autocompact_window= in state/<id>.meta, so
-#   --relaunch replays it (the flag itself is refused on a relaunch) and a
-#   relaunch onto another harness drops it. A window taken from the file is
-#   never recorded.
+#   spawn before any endpoint, worktree, or record exists. The primary home's
+#   file is inherited into secondmate homes (bin/fm-config-inherit-lib.sh), so a
+#   secondmate's own workers read the same value.
+#   --autocompact-window <tokens> sets the same variable for one claude scout
+#   launch and wins over the file (flag, then file, then none). It takes the
+#   same 100000-1000000 integer, and anything else refuses the spawn. Only a
+#   scout (a griller) may pass it on a new spawn: a ship spawn refuses it, so
+#   every worker but a griller runs on the home's file value. It is also refused
+#   on a secondmate (the file is its only source) and on a non-claude harness.
+#   A --relaunch of a ship or scout accepts it (bin/fm-control.sh relaunch
+#   --autocompact-window passes it) and replaces the recorded value. The value
+#   is recorded as autocompact_window= in state/<id>.meta. A scout relaunch
+#   without the flag replays that value. A ship relaunch without the flag
+#   ignores a recorded value, drops it from the record and takes the file, so a
+#   window that reached a ship by any route does not outlive the next relaunch.
+#   A relaunch onto another harness also drops it. A window taken from the file
+#   is never recorded.
 # Claude conversation continuity:
 #   Every claude ship and scout launch is given its own --session-id and records
 #   it as claude_session= in state/<id>.meta. A relaunch of a claude worker
@@ -1320,7 +1333,14 @@ fi
 }
 if [ "$AUTOCOMPACT_SET" -eq 1 ]; then
   if [ "$KIND" = secondmate ]; then
-    echo 'error: --autocompact-window is for claude ship and scout launches, never a secondmate' >&2
+    echo 'error: --autocompact-window is for claude scout launches and relaunches, never a secondmate' >&2
+    exit 1
+  fi
+  # Captain rule: every worker runs on the home's auto-compact window and only
+  # a griller (a scout) gets a larger one. A relaunch reads its kind from the
+  # record later and may correct a ship's window, so only a new spawn is judged here.
+  if [ "$KIND" = ship ] && [ "$RELAUNCH" -eq 0 ]; then
+    echo 'error: --autocompact-window is not accepted on a ship spawn; a ship takes config/claude-crew-autocompact-window (only a scout, such as a griller, may pass the flag)' >&2
     exit 1
   fi
   if ! claude_compact_window_valid "$AUTOCOMPACT_ARG"; then
@@ -1425,10 +1445,6 @@ if [ "$RELAUNCH" -eq 1 ]; then
   }
   [ "$UPSTREAM_CONSENT_SET" -eq 0 ] || {
     echo "error: --relaunch reuses the task's recorded upstream consent; --upstream-consent cannot override it" >&2
-    exit 1
-  }
-  [ "$AUTOCOMPACT_SET" -eq 0 ] || {
-    echo "error: --relaunch reuses the task's recorded auto-compact window; --autocompact-window cannot override it" >&2
     exit 1
   }
   [ "$AGENT_SET" -eq 0 ] || {
@@ -3519,20 +3535,23 @@ if [ "$HERMES_PROFILE_SET" -eq 1 ] && [ "$HARNESS" != hermes ]; then
   exit 1
 fi
 # --autocompact-window (header above) beats config/claude-crew-autocompact-window.
-# A relaunch replays the recorded flag value, and a relaunch onto another harness
-# drops it, as the config value never applies there.
+# A scout relaunch replays the recorded flag value, and a relaunch onto another
+# harness drops it, as the config value never applies there.
 if [ "$AUTOCOMPACT_SET" -eq 1 ] && [ "$HARNESS" != claude ]; then
   echo "error: --autocompact-window requires --harness claude" >&2
   exit 1
 fi
 if [ "$AUTOCOMPACT_SET" -eq 1 ] && [ "$KIND" = secondmate ]; then
-  echo 'error: --autocompact-window is for claude ship and scout launches, never a secondmate' >&2
+  echo 'error: --autocompact-window is for claude scout launches and relaunches, never a secondmate' >&2
   exit 1
 fi
 if [ "$HARNESS" = claude ] && [ "$KIND" != secondmate ]; then
   if [ "$AUTOCOMPACT_SET" -eq 1 ]; then
     AUTOCOMPACT_RECORD=$AUTOCOMPACT_ARG
-  elif [ "$RELAUNCH" -eq 1 ]; then
+  elif [ "$RELAUNCH" -eq 1 ] && [ "$KIND" = scout ]; then
+    # Only a scout replays a recorded window. A ship that still carries one (a
+    # promoted griller, or an older mistaken flag) falls through to the home
+    # file, and the record write below then drops the stale value.
     AUTOCOMPACT_RECORD=$(fm_meta_get "$RELAUNCH_META" autocompact_window)
     if [ -n "$AUTOCOMPACT_RECORD" ] && ! claude_compact_window_valid "$AUTOCOMPACT_RECORD"; then
       echo "error: $RELAUNCH_META records autocompact_window='$AUTOCOMPACT_RECORD'; accepted values are one integer token count from 100000 to 1000000" >&2
@@ -3686,6 +3705,27 @@ if [ "$RELAUNCH" -eq 1 ] && [ "$HARNESS" != claude ]; then
 elif [ -n "$AGENT" ] && { [ "$HARNESS" != claude ] || [ "$RAW_LAUNCH" != 0 ]; }; then
   echo "error: --agent applies only to the canonical claude harness, not '$HARNESS'" >&2
   exit 1
+fi
+# config/crew-default-agent (header above): the main agent a new Claude ship gets
+# when nobody named one. It is read only after the harness is final, so a ship
+# that lands on another harness, or on a raw launch command, never sees it, and
+# an explicit --agent (including the dispatch profile's) always wins.
+if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" = ship ] && [ "$AGENT_SET" -eq 0 ] && [ -z "$AGENT" ] \
+  && [ "$HARNESS" = claude ] && [ "$RAW_LAUNCH" = 0 ]; then
+  if ! DEFAULT_AGENT_PRESENT=$(fm_config_source_present "$CONFIG/crew-default-agent"); then
+    exit 1
+  fi
+  if [ "$DEFAULT_AGENT_PRESENT" = 1 ]; then
+    if [ ! -f "$CONFIG/crew-default-agent" ] || [ ! -r "$CONFIG/crew-default-agent" ]; then
+      echo "error: config/crew-default-agent must be a readable regular file holding one agent name" >&2
+      exit 1
+    fi
+    AGENT=$(tr -d '[:space:]' <"$CONFIG/crew-default-agent" || true)
+    fm_agent_name_valid "$AGENT" || {
+      echo "error: config/crew-default-agent holds '$AGENT'; it must be a plain agent name of letters, digits, dot, underscore, or dash" >&2
+      exit 1
+    }
+  fi
 fi
 # Ultra is an explicit native capability, never a Pi thinking-level alias.
 # Validate the fully resolved profile before worktree or endpoint provisioning.

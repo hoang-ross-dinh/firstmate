@@ -940,6 +940,47 @@ test_claude_without_agent_gets_no_agent_key_or_conventions_grant() {
   pass "a claude spawn without --agent is unchanged"
 }
 
+# config/crew-default-agent names the main agent a new Claude ship gets when
+# nobody passed --agent. A scout, an explicit --agent, and a malformed file are
+# the three edges that must not move.
+test_crew_default_agent_applies_to_a_claude_ship_only() {
+  local rec id out status
+  id=agent-default-z13
+  rec=$(make_spawn_case agent-default claude "$id" agent-default-scout-z14 agent-default-explicit-z15 agent-default-bad-z16)
+  read_case_record "$rec"
+  save_conventions_trust "$HOME_DIR"
+  save_agent_definition "$HOME_DIR" other-coder
+  printf 'fm-coder\n' > "$HOME_DIR/config/crew-default-agent"
+
+  # A ship with no --agent takes the default and records it.
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" 2>&1)
+  status=$?
+  expect_code 0 "$status" "a ship spawn under the default agent should succeed"$'\n'"$out"
+  [ "$(jq -r '.agent' "$WT_DIR/.claude/settings.local.json")" = fm-coder ] || fail "the default agent must reach the worker settings"
+  assert_grep "agent=fm-coder" "$HOME_DIR/state/$id.meta" "the default agent must be recorded like an explicit one"
+
+  # A scout is unchanged.
+  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" agent-default-scout-z14 "$PROJ_DIR" --scout 2>&1)
+  status=$?
+  expect_code 0 "$status" "a scout spawn should succeed"$'\n'"$out"
+  assert_not_contains "$(cat "$HOME_DIR/state/agent-default-scout-z14.meta")" "agent=" "a scout must not take the default agent"
+
+  # An explicit --agent wins over the file.
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" agent-default-explicit-z15 "$PROJ_DIR" --agent other-coder 2>&1)
+  status=$?
+  expect_code 0 "$status" "an explicit agent should succeed"$'\n'"$out"
+  assert_grep "agent=other-coder" "$HOME_DIR/state/agent-default-explicit-z15.meta" "an explicit agent must beat the default"
+
+  # A malformed file refuses before any record exists.
+  printf 'not a name!\n' > "$HOME_DIR/config/crew-default-agent"
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" agent-default-bad-z16 "$PROJ_DIR" 2>&1)
+  status=$?
+  expect_code 1 "$status" "a malformed default agent file must refuse"
+  assert_contains "$out" "config/crew-default-agent" "the refusal must name the file"
+  assert_absent "$HOME_DIR/state/agent-default-bad-z16.meta" "refusal must happen before meta is written"
+  pass "config/crew-default-agent applies to a Claude ship only, loses to --agent, and refuses bad content"
+}
+
 test_claude_agent_spawn_refuses_without_saved_conventions_trust() {
   local rec id out status store
   id=agent-notrust-z7
@@ -3240,7 +3281,7 @@ test_autocompact_window_flag_overrides_config() {
 
   # Flag with a config file present: the flag wins and is recorded.
   printf '350000\n' > "$HOME_DIR/config/claude-crew-autocompact-window"
-  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --autocompact-window 700000 2>&1)
+  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --scout --autocompact-window 700000 2>&1)
   status=$?
   expect_code 0 "$status" "flag spawn should succeed"$'\n'"$out"
   launch=$(cat "$LAUNCH_LOG")
@@ -3250,14 +3291,14 @@ test_autocompact_window_flag_overrides_config() {
 
   # Flag without any config file.
   rm -f "$HOME_DIR/config/claude-crew-autocompact-window"
-  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" ac-flag-bare-z41 "$PROJ_DIR" --autocompact-window=700000 2>&1)
+  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" ac-flag-bare-z41 "$PROJ_DIR" --scout --autocompact-window=700000 2>&1)
   status=$?
   expect_code 0 "$status" "flag-only spawn should succeed"$'\n'"$out"
   assert_contains "$(cat "$LAUNCH_LOG")" "CLAUDE_CODE_AUTO_COMPACT_WINDOW=700000 " "the flag must work without a config file"
 
   # No flag keeps today's behavior: the config value applies and is not recorded.
   printf '350000\n' > "$HOME_DIR/config/claude-crew-autocompact-window"
-  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" ac-flag-cfg-z42 "$PROJ_DIR" 2>&1)
+  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" ac-flag-cfg-z42 "$PROJ_DIR" --scout 2>&1)
   status=$?
   expect_code 0 "$status" "config-only spawn should succeed"$'\n'"$out"
   assert_contains "$(cat "$LAUNCH_LOG")" "CLAUDE_CODE_AUTO_COMPACT_WINDOW=350000 " "without the flag the config value must apply"
@@ -3265,7 +3306,7 @@ test_autocompact_window_flag_overrides_config() {
 
   # Invalid values refuse before any launch or record, with the config file absent or present.
   for bad in 99999 1000001 12abc 1.5 ''; do
-    out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" ac-flag-bad-z43 "$PROJ_DIR" "--autocompact-window=$bad" 2>&1)
+    out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" ac-flag-bad-z43 "$PROJ_DIR" --scout "--autocompact-window=$bad" 2>&1)
     status=$?
     expect_code 1 "$status" "flag value '$bad' must refuse the spawn"
     assert_contains "$out" "--autocompact-window" "refusal must name the flag for '$bad'"
@@ -3273,15 +3314,6 @@ test_autocompact_window_flag_overrides_config() {
     [ ! -s "$LAUNCH_LOG" ] || fail "an invalid flag value '$bad' must launch nothing"
     assert_absent "$HOME_DIR/state/ac-flag-bad-z43.meta" "refusal must happen before meta is written"
   done
-
-  # A relaunch replays the recorded value and refuses the flag before any change.
-  printf 'preserve existing task metadata\n' > "$HOME_DIR/state/ac-flag-bad-z43.meta"
-  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" ac-flag-bad-z43 --relaunch --autocompact-window 700000 2>&1)
-  status=$?
-  expect_code 1 "$status" "a relaunch with the flag must refuse"
-  assert_contains "$out" "--autocompact-window cannot override" "refusal must say why"
-  [ "$(cat "$HOME_DIR/state/ac-flag-bad-z43.meta")" = 'preserve existing task metadata' ] || fail "a refused relaunch changed the record"
-  rm -f "$HOME_DIR/state/ac-flag-bad-z43.meta"
 
   # A secondmate never takes the flag.
   local sm="$CASE_DIR/secondmate-home"
@@ -3291,7 +3323,28 @@ test_autocompact_window_flag_overrides_config() {
   status=$?
   expect_code 1 "$status" "a secondmate spawn with the flag must refuse"
   assert_contains "$out" "never a secondmate" "refusal must say why"
-  pass "--autocompact-window beats the config file, is recorded, and refuses invalid values and secondmates"
+  pass "--autocompact-window beats the config file on a scout, is recorded, and refuses invalid values and secondmates"
+}
+
+# Captain rule: every worker runs on the home's window and only a griller (a
+# scout) gets a larger one, so a new ship spawn refuses the flag before any
+# launch or record, with or without a config file.
+test_ship_spawn_refuses_autocompact_window_flag() {
+  local rec id out status cfg
+  id=ac-ship-refuse-z46
+  rec=$(make_spawn_case ac-ship-refuse claude "$id")
+  read_case_record "$rec"
+  for cfg in absent present; do
+    rm -f "$HOME_DIR/config/claude-crew-autocompact-window"
+    [ "$cfg" = absent ] || printf '300000\n' > "$HOME_DIR/config/claude-crew-autocompact-window"
+    out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --autocompact-window 700000 2>&1)
+    status=$?
+    expect_code 1 "$status" "a ship spawn with the flag must refuse (config $cfg)"
+    assert_contains "$out" "not accepted on a ship spawn" "refusal must say why (config $cfg)"
+    [ ! -s "$LAUNCH_LOG" ] || fail "a refused ship flag must launch nothing (config $cfg)"
+    assert_absent "$HOME_DIR/state/$id.meta" "refusal must happen before meta is written (config $cfg)"
+  done
+  pass "a claude ship spawn refuses --autocompact-window before any launch or record"
 }
 
 test_autocompact_window_flag_refuses_non_claude_harness() {
@@ -3299,7 +3352,7 @@ test_autocompact_window_flag_refuses_non_claude_harness() {
   id=ac-flag-codex-z45
   rec=$(make_spawn_case ac-flag-codex codex "$id")
   read_case_record "$rec"
-  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --autocompact-window 700000 2>&1)
+  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --scout --autocompact-window 700000 2>&1)
   status=$?
   expect_code 1 "$status" "the flag must refuse a non-claude harness"
   assert_contains "$out" "--autocompact-window requires --harness claude" "refusal must say why"
@@ -3534,6 +3587,7 @@ test_claude_permission_mode_invalid_refuses_before_endpoint_or_metadata
 test_claude_crew_autocompact_window_reaches_workers_only
 test_secondmate_launch_carries_the_autocompact_window
 test_autocompact_window_flag_overrides_config
+test_ship_spawn_refuses_autocompact_window_flag
 test_autocompact_window_flag_refuses_non_claude_harness
 test_non_claude_harness_ignores_claude_permission_mode
 test_non_claude_harness_ignores_config_dir
@@ -3547,6 +3601,7 @@ test_claude_secondmate_launch_carries_the_attribution_policy
 test_active_dispatch_profile_does_not_block_secondmate_launch
 test_claude_agent_selects_the_main_agent_through_settings
 test_claude_without_agent_gets_no_agent_key_or_conventions_grant
+test_crew_default_agent_applies_to_a_claude_ship_only
 test_claude_agent_spawn_refuses_without_saved_conventions_trust
 test_claude_agent_spawn_accepts_trust_saved_on_a_parent_directory
 test_claude_agent_spawn_refuses_a_missing_agent_definition

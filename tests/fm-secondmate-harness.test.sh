@@ -555,6 +555,19 @@ test_propagate_lib() {
   propagate_inheritable_config "$src" "$d/home2/config"
   [ -e "$d/home2/config/board-item-rule-strict" ] && fail "clearing the primary's board-item-rule-strict was not mirrored downstream"
 
+  # 5a2. the fleet's worker defaults (crew auto-compact window and default
+  # agent) are primary-authoritative: pushed values arrive byte-exact, and
+  # clearing one on the primary removes the copy downstream.
+  printf '300000\n' > "$src/claude-crew-autocompact-window"
+  printf 'synthetic-coder\n' > "$src/crew-default-agent"
+  propagate_inheritable_config "$src" "$d/home2/config"
+  [ "$(cat "$d/home2/config/claude-crew-autocompact-window")" = 300000 ] || fail "claude-crew-autocompact-window was not inherited"
+  [ "$(cat "$d/home2/config/crew-default-agent")" = synthetic-coder ] || fail "crew-default-agent was not inherited"
+  rm -f "$src/claude-crew-autocompact-window" "$src/crew-default-agent"
+  propagate_inheritable_config "$src" "$d/home2/config"
+  [ -e "$d/home2/config/claude-crew-autocompact-window" ] && fail "clearing the primary's claude-crew-autocompact-window was not mirrored downstream"
+  [ -e "$d/home2/config/crew-default-agent" ] && fail "clearing the primary's crew-default-agent was not mirrored downstream"
+
   # 5b. the supervision-host opt-out is inherited and primary-authoritative,
   # while each home's engine line stays its own: the primary's off reaches the
   # secondmate and the real gate reads that home as off on a Claude primary
