@@ -1505,6 +1505,52 @@ test_base_branch_is_rendered_and_bounded() {
   pass "fm-brief.sh: --base-branch records the base, targets the PR at it, and is refused where no PR carries it"
 }
 
+# --split-owns and --split-sibling write the "# Split work" section a worker of a
+# split task reads: its own files, each sibling, and each sibling's files. The
+# scaffold refuses an incomplete split, a file with two owners, and non-ship briefs.
+test_split_option_renders_ownership_and_is_bounded() {
+  local home out rc brief id
+  home="$TMP_ROOT/split-home"
+  mkdir -p "$home/data"
+
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-split-a1 some-proj --mode local-only \
+    --split-owns "src/alpha.sh,docs/alpha.md" \
+    --split-sibling "brief-split-b1=src/beta.sh,tests/beta.test.sh" \
+    --split-sibling "brief-split-c1=src/gamma" >/dev/null 2>&1 \
+    || fail "a complete split should scaffold"
+  brief="$home/data/brief-split-a1/brief.md"
+  assert_grep '# Split work' "$brief" "the split brief has no Split work section"
+  assert_grep 'You own these files: src/alpha.sh, docs/alpha.md' "$brief" "the worker's own files are not named"
+  # shellcheck disable=SC2016  # literal backticks in rendered prose must stay unexpanded
+  assert_grep '- `brief-split-b1` owns: src/beta.sh, tests/beta.test.sh' "$brief" "the first sibling and its files are not named"
+  # shellcheck disable=SC2016
+  assert_grep '- `brief-split-c1` owns: src/gamma' "$brief" "the second sibling and its files are not named"
+  assert_grep 'never edit a sibling' "$brief" "the brief does not forbid editing a sibling's file"
+  assert_grep 'split proposal' "$brief" "the brief does not tell the worker how to propose a different split"
+  assert_grep '# Task' "$brief" "the split brief lost its Task section"
+
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-split-plain some-proj --mode local-only >/dev/null 2>&1
+  ! grep -q 'Split work' "$home/data/brief-split-plain/brief.md" || fail "a brief without a split carries a Split work section"
+
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-split-r1 some-proj --mode local-only --split-owns a 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "--split-owns without a sibling should be refused"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-split-r2 some-proj --mode local-only --split-sibling s=b 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "--split-sibling without --split-owns should be refused"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-split-r3 some-proj --mode local-only --split-owns shared.md --split-sibling s=shared.md 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "a file with two owners should be refused"
+  assert_contains "$out" "exactly one owner" "the two-owner refusal did not explain itself"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-split-r4 some-proj --mode local-only --split-owns a --split-sibling 'bad id=b' 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "a sibling task id with a space should be refused"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-split-r5 some-proj --mode local-only --split-owns a --split-sibling s=b --split-sibling s=c 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "a sibling listed twice should be refused"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-split-r6 some-proj --scout --split-owns a --split-sibling s=b 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "a scout brief should refuse a split"
+  for id in r1 r2 r3 r4 r5 r6; do
+    [ ! -e "$home/data/brief-split-$id/brief.md" ] || fail "a refused split scaffold wrote brief-split-$id"
+  done
+  pass "fm-brief.sh: --split-owns/--split-sibling render ownership and refuse incomplete, overlapping, and non-ship splits"
+}
+
 # (a) An unregistered/default project - no --branch-prefix passed at all - must
 # keep every generated ship mode's branch on the legacy "fm/<task-id>" name, byte
 # for byte, so every existing firstmate installation is unaffected.
@@ -1773,6 +1819,7 @@ test_inbox_guidance_explains_marked_body_terminator
 test_home_brief_include_is_appended_last
 test_agent_brief_carries_one_conventions_line_instead_of_the_include
 test_base_branch_is_rendered_and_bounded
+test_split_option_renders_ownership_and_is_bounded
 test_ship_branch_prefix_defaults_to_legacy_fm
 test_ship_branch_prefix_override_is_consistent_across_modes
 test_ship_branch_prefix_empty_override_yields_bare_task_id

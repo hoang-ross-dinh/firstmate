@@ -14,7 +14,7 @@
 # charters still use a single `{TASK}` charter fill. Firstmate may adjust other
 # sections when the task genuinely deviates (e.g. working an existing external
 # PR instead of shipping a new one).
-# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--herdr-lab]
+# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--split-owns <paths> --split-sibling <task-id>=<paths>...] [--herdr-lab]
 #        fm-brief.sh <task-id> <repo-name> --scout [--base-branch <branch>] [--herdr-lab]
 #        fm-brief.sh <task-id> --secondmate {<project>...|--no-projects}
 #   --scout writes the scout contract instead: the deliverable is a report at
@@ -98,6 +98,16 @@
 # authority and records it in the task record, and bin/fm-promote.sh honors it
 # the same way. Ship-only: a scout publishes nothing and a charter is not a
 # delivery contract.
+# --split-owns <paths> and --split-sibling <task-id>=<paths> mark one worker of
+# a task a second mate split across several workers (the size-work skill owns
+# when to split). Paths are comma-separated files or directories. --split-owns
+# lists the files this worker owns, and each repeatable --split-sibling names
+# one sibling worker with the files it owns. Both are required together, a
+# sibling task id must be a plain task id, and no path may appear in two
+# owners, so a shared file has exactly one owner. The scaffold writes a
+# "# Split work" section after the task section: the worker edits only its
+# owned files and asks the second mate for a change to a sibling's file.
+# Ship-only: a scout makes no branch and a charter is not a delivery contract.
 # --project <dir> is the task's project directory, used to detect when a ship
 # brief would publish to firstmate's own repository: for such a task this
 # scaffold refuses a publishing mode that the home's role or recorded consent
@@ -247,6 +257,8 @@ PROJECT_DIR=
 PROJECT_DIR_SET=0
 AGENT=
 AGENT_SET=0
+SPLIT_OWNS=
+SPLIT_SIBLINGS=()
 POS=()
 want_value=
 for a in "$@"; do
@@ -264,6 +276,8 @@ for a in "$@"; do
       upstream-consent) UPSTREAM_CONSENT=$a; UPSTREAM_CONSENT_SET=1 ;;
       project) PROJECT_DIR=$a; PROJECT_DIR_SET=1 ;;
       agent) AGENT=$a; AGENT_SET=1 ;;
+      split-owns) SPLIT_OWNS=$a ;;
+      split-sibling) SPLIT_SIBLINGS+=("$a") ;;
       *) echo "error: internal parser state for --$want_value" >&2; exit 1 ;;
     esac
     want_value=
@@ -292,6 +306,10 @@ for a in "$@"; do
     --project=*) PROJECT_DIR=${a#--project=}; PROJECT_DIR_SET=1 ;;
     --agent) want_value="agent" ;;
     --agent=*) AGENT=${a#--agent=}; AGENT_SET=1 ;;
+    --split-owns) want_value="split-owns" ;;
+    --split-owns=*) SPLIT_OWNS=${a#--split-owns=} ;;
+    --split-sibling) want_value="split-sibling" ;;
+    --split-sibling=*) SPLIT_SIBLINGS+=("${a#--split-sibling=}") ;;
     # yolo never reaches the worker: it is firstmate's merge authority, not a
     # brief input. Refuse it loudly so it is never silently dropped here and then
     # believed to have been recorded.
@@ -378,6 +396,55 @@ if [ "$KIND" != ship ]; then
     echo "error: --project applies only to ship briefs" >&2
     exit 1
   }
+fi
+# A split worker must know its own files and every sibling's, or the
+# one-owner-per-file guarantee cannot be stated; validate before writing.
+SPLIT_SECTION=
+if [ -n "$SPLIT_OWNS" ] || [ "${#SPLIT_SIBLINGS[@]}" -gt 0 ]; then
+  [ "$KIND" = ship ] || {
+    echo "error: --split-owns and --split-sibling apply only to ship briefs" >&2
+    exit 1
+  }
+  [ -n "$SPLIT_OWNS" ] && [ "${#SPLIT_SIBLINGS[@]}" -gt 0 ] || {
+    echo "error: a split brief needs --split-owns and at least one --split-sibling <task-id>=<paths>" >&2
+    exit 1
+  }
+  split_seen=,
+  split_ids=,
+  SPLIT_SIBLING_LINES=
+  split_check_paths() {
+    local owner=$1 paths=$2 p
+    local IFS=,
+    for p in $paths; do
+      [ -n "$p" ] || { echo "error: empty path in the files $owner owns" >&2; return 1; }
+      case "$split_seen" in
+        *",$p,"*) echo "error: '$p' is owned twice; a shared file has exactly one owner" >&2; return 1 ;;
+      esac
+      split_seen="$split_seen$p,"
+    done
+  }
+  split_check_paths "this worker" "$SPLIT_OWNS" || exit 1
+  for sib in "${SPLIT_SIBLINGS[@]}"; do
+    sib_id=${sib%%=*}
+    sib_paths=${sib#*=}
+    case "$sib" in *=*) ;; *) sib_id= ;; esac
+    case "$sib_id" in
+      ''|*[!A-Za-z0-9._-]*|-*) echo "error: --split-sibling must be <task-id>=<paths> with a plain task id (got '$sib')" >&2; exit 1 ;;
+    esac
+    [ -n "$sib_paths" ] || { echo "error: --split-sibling $sib_id lists no paths" >&2; exit 1; }
+    case "$split_ids" in *",$sib_id,"*) echo "error: sibling '$sib_id' is listed twice" >&2; exit 1 ;; esac
+    split_ids="$split_ids$sib_id,"
+    split_check_paths "$sib_id" "$sib_paths" || exit 1
+    SPLIT_SIBLING_LINES="$SPLIT_SIBLING_LINES- \`$sib_id\` owns: ${sib_paths//,/, }"$'\n'
+  done
+  SPLIT_SECTION="# Split work
+A second mate split this task across several workers so each owns a disjoint set of files.
+You own these files: ${SPLIT_OWNS//,/, }
+Your siblings and the files each owns:
+${SPLIT_SIBLING_LINES%$'\n'}
+Edit only the files you own, and never edit a sibling's file, including a generated file whose source a sibling owns.
+When you need a change in a file you do not own, append \`needs-decision\` naming the file and the change, and continue on your own files; the second mate relays it to the owner.
+When you find the split wrong, append \`needs-decision\` with a split proposal (areas and files) instead of working around it."
 fi
 if [ "$AGENT_SET" -eq 1 ]; then
   [ "$KIND" != secondmate ] || {
@@ -813,7 +880,9 @@ cat > "$BRIEF" <<EOF
 You are a crewmate: an autonomous worker agent managed by firstmate. Work on your own; do not wait for a human.
 
 $TASK_SECTION
-
+${SPLIT_SECTION:+
+$SPLIT_SECTION
+}
 $HERDR_SECTION
 
 # Setup

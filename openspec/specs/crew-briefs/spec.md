@@ -93,3 +93,21 @@ WHEN `fm-brief.sh` scaffolds a ship or scout brief, the rules SHALL tell the wor
 #### Scenario: Ship and scout briefs
 - **WHEN** firstmate scaffolds a ship brief or a scout brief
 - **THEN** both carry the single-lint rule
+
+### Requirement: Split work section
+WHEN a split worker starts, its brief SHALL name the files it owns, its siblings and each sibling's owned files.
+IF a file has two owners, or a split lacks the worker's files or a sibling, or the brief is not a ship brief, THEN the scaffold SHALL refuse and write no brief.
+
+Test: `tests/fm-brief.test.sh` - test_split_option_renders_ownership_and_is_bounded
+
+#### Scenario: Split worker brief
+- **WHEN** firstmate scaffolds a ship brief with `--split-owns` and two `--split-sibling` values
+- **THEN** the brief has a "Split work" section with the worker's files, both siblings and each sibling's files
+
+#### Scenario: Shared file with two owners
+- **WHEN** a sibling lists a file that the worker also owns
+- **THEN** the scaffold refuses and writes no brief
+
+#### Scenario: Incomplete split
+- **WHEN** firstmate passes `--split-owns` with no `--split-sibling`
+- **THEN** the scaffold refuses
