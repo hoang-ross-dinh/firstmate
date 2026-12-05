@@ -124,8 +124,13 @@
 # A closed (done) item is skipped. When any open item breaks the rule, this command
 # refuses the edit, leaves the file as it was, and lists every failing item key
 # and field, and fm-recap-publish.sh publish publishes nothing on the same result.
-# The rule judges the whole board, so a new item has to carry its problem and
-# context in the same call that creates it. The dry run lists every open item that
+# The rule judges every item that has an entry in the file, so a new item has to
+# carry its problem and context in the same call that creates it. An open task that
+# has no entry in the file yet does not refuse the edit: this command warns on
+# stderr naming its key, so several new items can be created one call after the
+# other. The task still cannot reach the board without its problem and context,
+# because publish keeps refusing it. Give --no-publish to every call but the last,
+# since a publish stays refused until every open task has its entry. The dry run lists every open item that
 # would fail, whether or not the rule is on, and publishes nothing:
 #   fm-recap-publish.sh check [<file>]
 #
@@ -485,6 +490,8 @@ if [ "$status" -ne 0 ]; then
   printf '%s\n' "$out" >&2
   fail 1 "the strict board rule is on and an open item breaks it, so the edit was not written"
 fi
+# A warning names a task with no entry yet, which the rule does not judge here.
+[ -z "$out" ] || printf '%s\n' "$out" >&2
 mv -f -- "$tmp" "$RECAP"
 THEME=$(jq -r --arg k "$KEY" '.tasks[$k].theme // "misc"' "$RECAP")
 printf 'fm-board-item: %s %s (theme %s)\n' "$([ "$IS_NEW" -eq 1 ] && echo created || echo edited)" "$KEY" "$THEME"

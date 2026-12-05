@@ -45,6 +45,8 @@
 #           the rule is switched on. Exit 0 when none fails, 1 when any does.
 #           --enforce is the form bin/fm-board-item.sh calls before it writes an
 #           edit: it prints nothing and exits 0 while the rule is switched off.
+#           It also reports an open task that has no entry in <recap.json> as a
+#           warning on stderr and does not count it as a failure.
 #
 # THE RECAP FILE. <recap.json> is optional for publish. Without it, publish reads
 # $DATA/recap.json, the gitignored data/ directory of the firstmate home, which
@@ -598,8 +600,11 @@ strict_rule_on() { [ -e "$CONFIG/board-item-rule-strict" ]; }
 # It reads the stored revision after this publish, like the context gate, so a
 # field the recap file omits is judged by the value it keeps. The path pattern
 # skips a match inside a URL (the character before it is a slash) or a longer word.
-check_strict() {  # <entries.json> <collected.json> <entry-json>
-  jq -r --argjson floor "$CONTEXT_FLOOR" --argjson entry "$3" --slurpfile collected "$2" '
+# With a fourth argument, <recap.json>, a line for a task that has no entry in that
+# file starts with "warn: ": the enforcing check lets such a task through.
+check_strict() {  # <entries.json> <collected.json> <entry-json> [<recap.json>]
+  jq -r --argjson floor "$CONTEXT_FLOOR" --argjson entry "$3" --slurpfile collected "$2" \
+    --argjson soft "$([ -n "${4:-}" ] && echo true || echo false)" --slurpfile recap "${4:-/dev/null}" '
     def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
     def text($rev; $f): (($rev[$f] // "") | if type == "string" then trim else "" end);
     (reduce (.[] | .revisions | to_entries[]) as $r ({}; .[$r.key] = $r.value)) as $last
@@ -608,6 +613,7 @@ check_strict() {  # <entries.json> <collected.json> <entry-json>
     | select(.state != "done")
     | . as $t | .key as $k
     | ($now[$k] // {}) as $rev
+    | (if $soft and (($recap[0].tasks // {})[$k] == null) then "warn: " else "" end) as $pre
     | (
         (["problem", "context"][] | . as $f | text($rev; $f) | length as $n
           | if $n == 0 then "task \($k): \($f) is missing"
@@ -626,7 +632,7 @@ check_strict() {  # <entries.json> <collected.json> <entry-json>
         (["summary", "problem", "context"][] | . as $f | text($rev; $f)
           | [scan("(?:^|[^A-Za-z0-9_.~/-])((?:/Users/|~/)[^\\s)\\]\"`\u0027,;]*)")][] | .[0] as $path
           | "task \($k): \($f) holds the local path \($path), so add a References entry (link kind=report, code <folder>/<file>, text the absolute path) and drop the path from the text")
-      )' "$1"
+      ) as $line | "\($pre)\($line)"' "$1"
 }
 
 # --- board payload ------------------------------------------------------------
@@ -820,9 +826,17 @@ command_check() {  # [--enforce] [<recap.json>]
   collect > "$work/collected.json" || { rm -rf -- "$work"; fail "cannot collect the backlogs"; }
   entry=$(compose_entry "$work/entries.json" "$work/collected.json" "$recap") \
     || { rm -rf -- "$work"; fail "cannot compose the iteration entry"; }
-  found=$(check_strict "$work/entries.json" "$work/collected.json" "$entry") \
+  # The enforcing form judges an edit to one item, so a task with no entry in the
+  # file is a warning: it cannot reach the board until it has its own entry, and
+  # refusing for it would deadlock two new tasks, each refused for the other.
+  found=$(check_strict "$work/entries.json" "$work/collected.json" "$entry" \
+      "$([ "$enforce" -eq 1 ] && printf '%s' "$recap")") \
     || { rm -rf -- "$work"; fail "cannot check the strict board rule"; }
   rm -rf -- "$work"
+  if [ "$enforce" -eq 1 ]; then
+    printf '%s\n' "$found" | sed -n 's/^warn: task /fm-recap-publish: warning: task /p' >&2
+    found=$(printf '%s\n' "$found" | grep -v '^warn: ' || true)
+  fi
   state=off
   ! strict_rule_on || state=on
   [ "$enforce" -eq 1 ] || printf 'strict board rule: %s\n' "$state"

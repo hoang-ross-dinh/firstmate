@@ -2258,6 +2258,58 @@ test_a_waiting_item_needs_one_to_six_complete_options_and_a_clean_board_publishe
   pass "a waiting item needs complete options, a URL is not a path, and a clean board publishes under the rule"
 }
 
+test_the_enforcing_check_warns_for_a_task_with_no_entry_and_still_refuses_a_failing_entry() {
+  local home out err status=0
+  home=$(strict_home enforce-warn)
+  mkdir -p "$home/config"
+  : > "$home/config/board-item-rule-strict"
+  # Task n is open and has no entry at all, and task a is clean.
+  write_collect "$home" "[$(collected a queued "Task A"), $(collected n queued "Task N")]"
+  write_recap "$home" "$(jq -c -n --arg t "$STRICT_TEXT" '{a: {problem: $t, context: $t}}')"
+  err=$(home_run "$home" "$PUBLISH" check --enforce "$home/recap.json" 2>&1 >/dev/null) || fail "check --enforce refused a task that has no entry"
+  assert_contains "$err" "warning: task n: problem is missing" "the task with no entry is named as a warning"
+  assert_contains "$err" "warning: task n: context is missing" "its missing context is warned about too"
+  case "$err" in *"task a:"*) fail "a clean item was warned about: $err" ;; esac
+  # A failing item that has an entry is still refused, and the entry-less task is not listed as a failure.
+  write_collect "$home" "[$(collected a queued "Task A"), $(collected n queued "Task N"), $(collected w queued "Task W")]"
+  write_recap "$home" "$(jq -c -n --arg t "$STRICT_TEXT" '{a: {problem: $t, context: $t}, w: {problem: "too short"}}')"
+  out=$(home_run "$home" "$PUBLISH" check --enforce "$home/recap.json" 2>/dev/null) || status=$?
+  [ "$status" = 1 ] || fail "check --enforce passed while an item with an entry fails (exit $status)"
+  assert_contains "$out" "task w: problem holds 9 characters, the floor is 40" "the failing item with an entry is refused"
+  case "$out" in *"task n:"*) fail "the task with no entry was listed as a failure: $out" ;; esac
+  # The dry run keeps judging every open task, with or without an entry.
+  out=$(home_run "$home" "$PUBLISH" check "$home/recap.json" 2>&1) || true
+  assert_contains "$out" "task n: problem is missing" "the dry run still lists the task with no entry"
+  pass "the enforcing check warns for an open task with no entry and still refuses a failing item that has one"
+}
+
+test_two_new_items_are_created_in_two_calls_and_the_last_publish_passes() {
+  local home out err publish_err status=0
+  home=$(make_home two-new)
+  mkdir -p "$home/config"
+  : > "$home/config/board-item-rule-strict"
+  write_collect "$home" "[$(collected a queued "Task A"), $(collected b queued "Task B")]"
+  write_recap "$home" '{}'
+  item() { FM_RECAP_CONTEXT_GATE=on home_run "$home" "$ROOT/bin/fm-board-item.sh" "$home/recap.json" "$@"; }
+  # A thin item is still refused, so the file keeps no half-made entry.
+  item --new a --theme T --problem short --context short --no-publish >/dev/null 2>&1 && fail "a thin new item was created"
+  [ "$(jq -c .tasks "$home/recap.json")" = '{}' ] || fail "a refused item changed the file"
+  err=$(item --new a --theme T --problem "$STRICT_TEXT" --context "$STRICT_TEXT" --no-publish 2>&1 >/dev/null) \
+    || fail "the first new item was refused because task b has no entry: $err"
+  assert_contains "$err" "warning: task b: problem is missing" "the first call names the task that has no entry"
+  [ ! -s "$(log_of "$home")" ] || fail "the first call published"
+  # Publish stays closed to the task with no entry, so it never reaches the board without its problem and context.
+  publish_err=$(FM_RECAP_CONTEXT_GATE=on publish "$home" 2>&1 >/dev/null) && fail "a publish passed with a task that has no entry"
+  assert_contains "$publish_err" "task b:" "the refused publish names task b"
+  [ ! -s "$(log_of "$home")" ] || fail "the refused publish wrote the log"
+  out=$(item --new b --theme T --problem "$STRICT_TEXT" --context "$STRICT_TEXT" 2>&1) || status=$?
+  [ "$status" = 0 ] || fail "the second new item or its publish failed (exit $status): $out"
+  assert_contains "$out" "changed: T" "the last call publishes both items"
+  [ "$(wc -l < "$(log_of "$home")" | tr -d ' ')" = 1 ] || fail "the last call did not append one iteration"
+  [ "$(jq -c '.tasks | keys' "$home/recap.json")" = '["a","b"]' ] || fail "the file lacks one of the two items"
+  pass "two new items are created in two calls and the last call publishes under the strict rule"
+}
+
 test_the_hold_reason_is_closed_by_default_and_opens_on_request() {
   local home board out
   home=$(ask_panel_home ask-hold-reason)
@@ -3234,6 +3286,8 @@ fm_test_run \
   test_the_strict_rule_is_off_by_default_and_the_dry_run_lists_every_failing_open_item \
   test_a_switched_on_strict_rule_refuses_the_publish_whole_naming_each_item_and_field \
   test_a_waiting_item_needs_one_to_six_complete_options_and_a_clean_board_publishes_under_the_rule \
+  test_the_enforcing_check_warns_for_a_task_with_no_entry_and_still_refuses_a_failing_entry \
+  test_two_new_items_are_created_in_two_calls_and_the_last_publish_passes \
   test_the_hold_reason_is_closed_by_default_and_opens_on_request \
   test_an_ask_that_is_not_held_still_shows_its_call_and_a_task_with_no_ask_shows_none \
   test_the_ask_warnings_flag_each_gap_and_leave_a_complete_ask_alone \
