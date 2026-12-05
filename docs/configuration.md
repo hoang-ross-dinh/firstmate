@@ -1630,6 +1630,11 @@ Both paths are under `FM_DATA_OVERRIDE` instead of `data/` when it is set.
 When the record is `clear`, the spawn must match its harness, and its model and effort where the record sets them, with no raw launch command, unless `--dispatch-override <reason>` records a task override in `state/<id>.meta` as `dispatch_override=<reason>`.
 A model or effort the record leaves empty is not bound, so the documented effort fallback still applies.
 When the record is `ambiguous`, `escalate`, `error`, or `off`, the explicit flags from the manual intake are enough.
+A `--dispatch-override` spawn is then compared with the dispatch rules and never refused for it.
+The expected launch is the `clear` record's profile, or the rules' `default` profiles when the record is not `clear`, and the spawn compares harness, model, effort, and agent as plain strings, treating a field the expected profile leaves unset as unbound.
+It reads the record instead of re-running `bin/fm-dispatch-resolve.sh`, which needs a provider key and sends the brief to the provider.
+On a difference it writes `dispatch_mismatch=<difference>` beside `dispatch_override=` in `state/<id>.meta` and appends one `note:` line to `state/<id>.status` that the parent mate must relay to main.
+With no `config/crew-dispatch.json`, no `default` to compare with, or a matching launch, it writes neither.
 An `fm-spawn.sh --relaunch` skips this check.
 
 The inherited-local-material contract is owned by [`secondmate-provisioning`](../.agents/skills/secondmate-provisioning/SKILL.md); its harness-relevant consequence is that a secondmate's own crewmates use the primary's dispatch profiles and static harness value.

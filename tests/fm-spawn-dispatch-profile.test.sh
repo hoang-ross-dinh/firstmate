@@ -568,6 +568,112 @@ test_recorded_dispatch_selection_allows_recorded_override() {
   pass "a task override with its reason permits a different launch and is recorded"
 }
 
+# status_note_count <home> <id>: how many `note:` lines the spawn appended.
+status_note_count() {
+  [ -f "$1/state/$2.status" ] || { printf '0\n'; return 0; }
+  grep -c '^note ' "$1/state/$2.status" || true
+}
+
+# An override may differ from the rules, but the difference must be recorded and
+# relayed, and the spawn must still launch.
+test_dispatch_override_matching_the_rule_records_no_mismatch() {
+  local rec id out status
+  id=profile-override-match-z20
+  rec=$(make_spawn_case profile-override-match claude "$id")
+  read_case_record "$rec"
+  enable_dispatch_profile "$HOME_DIR"
+  record_dispatch "$HOME_DIR" "$id" clear claude sonnet medium fm-coder
+  save_conventions_trust "$HOME_DIR"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" \
+    --harness claude --model sonnet --effort medium --agent fm-coder --dispatch-override 'hand spawn')
+  status=$?
+  expect_code 0 "$status" "an override equal to the rule should launch: $out"
+  assert_grep 'dispatch_override=hand spawn' "$HOME_DIR/state/$id.meta" "the override reason must still be recorded"
+  assert_no_grep 'dispatch_mismatch=' "$HOME_DIR/state/$id.meta" "a launch equal to the rule is not a mismatch"
+  assert_equals 0 "$(status_note_count "$HOME_DIR" "$id")" "a matching override must emit no status line"
+  pass "a dispatch override equal to the matched rule records no mismatch"
+}
+
+test_dispatch_override_differing_from_the_rule_is_flagged_not_refused() {
+  local rec id out status meta
+  id=profile-override-diff-z20
+  rec=$(make_spawn_case profile-override-diff claude "$id")
+  read_case_record "$rec"
+  enable_dispatch_profile "$HOME_DIR"
+  record_dispatch "$HOME_DIR" "$id" clear claude sonnet medium fm-coder
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" \
+    --harness claude --model opus --effort high --dispatch-override 'hand spawn')
+  status=$?
+  expect_code 0 "$status" "a mismatching override must still launch: $out"
+  meta="$HOME_DIR/state/$id.meta"
+  assert_grep 'dispatch_mismatch=chose claude/opus/high/agent=none but the dispatch rules expect claude/sonnet/medium/agent=fm-coder' "$meta" "the task record must name both launches"
+  assert_equals 1 "$(status_note_count "$HOME_DIR" "$id")" "exactly one status line must be emitted"
+  assert_grep 'relay this to main' "$HOME_DIR/state/$id.status" "the status line must tell the parent mate to relay it"
+  assert_grep 'claude/opus/high/agent=none' "$HOME_DIR/state/$id.status" "the status line must carry the difference"
+  pass "an override that differs from the matched rule is recorded and flagged once, and still launches"
+}
+
+# Without a clear record there is no matched rule, so the rules' default is the
+# expectation, and any one profile of a default array satisfies it.
+test_dispatch_override_is_compared_with_the_default_when_no_rule_is_clear() {
+  local rec id out status
+  id=profile-override-default-z20
+  rec=$(make_spawn_case profile-override-default claude "$id")
+  read_case_record "$rec"
+  enable_dispatch_profile "$HOME_DIR"
+  record_dispatch "$HOME_DIR" "$id" escalate
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" \
+    --harness claude --model opus --dispatch-override 'captain asked for opus')
+  status=$?
+  expect_code 0 "$status" "an override off the default must still launch: $out"
+  assert_grep 'dispatch_mismatch=chose claude/opus/default/agent=none but the dispatch rules expect codex/gpt-5/medium/agent=none' "$HOME_DIR/state/$id.meta" "the record must name the default as the expectation"
+  assert_equals 1 "$(status_note_count "$HOME_DIR" "$id")" "exactly one status line must be emitted"
+
+  id=profile-override-default-ok-z20
+  rec=$(make_spawn_case profile-override-default-ok claude "$id")
+  read_case_record "$rec"
+  printf '%s\n' '{"rules":[],"default":[{"harness":"pi","model":"m1","effort":"low"},{"harness":"codex","model":"gpt-5","effort":"medium"}]}' > "$HOME_DIR/config/crew-dispatch.json"
+  record_dispatch "$HOME_DIR" "$id" error
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" \
+    --harness codex --model gpt-5 --effort medium --dispatch-override 'hand spawn')
+  status=$?
+  expect_code 0 "$status" "an override equal to one default profile should launch: $out"
+  assert_no_grep 'dispatch_mismatch=' "$HOME_DIR/state/$id.meta" "a launch equal to one default profile is not a mismatch"
+  assert_equals 0 "$(status_note_count "$HOME_DIR" "$id")" "a matching override must emit no status line"
+  pass "an override is compared with the rules' default when no rule is clear"
+}
+
+test_dispatch_override_without_config_or_default_records_no_mismatch() {
+  local rec id out status
+  id=profile-override-noconfig-z20
+  rec=$(make_spawn_case profile-override-noconfig claude "$id")
+  read_case_record "$rec"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" \
+    --harness claude --model opus --dispatch-override 'hand spawn')
+  status=$?
+  expect_code 0 "$status" "an override with no dispatch config should launch: $out"
+  assert_grep 'dispatch_override=hand spawn' "$HOME_DIR/state/$id.meta" "the override reason must still be recorded"
+  assert_no_grep 'dispatch_mismatch=' "$HOME_DIR/state/$id.meta" "no dispatch config means nothing to compare with"
+  assert_equals 0 "$(status_note_count "$HOME_DIR" "$id")" "no config must emit no status line"
+
+  id=profile-override-nodefault-z20
+  rec=$(make_spawn_case profile-override-nodefault claude "$id")
+  read_case_record "$rec"
+  printf '%s\n' '{"rules":[{"when":"current events","use":{"harness":"grok"}}]}' > "$HOME_DIR/config/crew-dispatch.json"
+  record_dispatch "$HOME_DIR" "$id" off
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" \
+    --harness claude --model opus --dispatch-override 'hand spawn')
+  status=$?
+  expect_code 0 "$status" "an override with no default to compare should launch: $out"
+  assert_no_grep 'dispatch_mismatch=' "$HOME_DIR/state/$id.meta" "no default means nothing to compare with"
+  assert_equals 0 "$(status_note_count "$HOME_DIR" "$id")" "no default must emit no status line"
+  pass "an override with no dispatch config, or no default to compare, records no mismatch"
+}
+
 test_recorded_dispatch_selection_leaves_unset_effort_unbound() {
   local rec id out status
   id=profile-selected-fallback-z13
@@ -3515,6 +3621,10 @@ test_recorded_dispatch_selection_refuses_conflicting_flags
 test_recorded_dispatch_selection_allows_matching_flags
 test_recorded_dispatch_agent_must_reach_the_spawn
 test_recorded_dispatch_selection_allows_recorded_override
+test_dispatch_override_matching_the_rule_records_no_mismatch
+test_dispatch_override_differing_from_the_rule_is_flagged_not_refused
+test_dispatch_override_is_compared_with_the_default_when_no_rule_is_clear
+test_dispatch_override_without_config_or_default_records_no_mismatch
 test_recorded_dispatch_selection_leaves_unset_effort_unbound
 test_recorded_dispatch_selection_refuses_raw_launch_without_override
 test_active_dispatch_without_task_record_is_refused

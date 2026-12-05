@@ -414,6 +414,15 @@
 #   containment test reads local refs only and never fetches, so this gate stays
 #   usable offline; a stale remote-tracking ref can therefore make an unpushed
 #   commit look contained, which is exactly why no remedy command is printed.
+# Dispatch override mismatch:
+#   WHEN --dispatch-override is given and config/crew-dispatch.json exists, the spawn
+#   compares the final harness, model, effort, and agent (plain string equality; an
+#   expected field that is unset is unbound) with the profile fm-dispatch-resolve.sh
+#   recorded in data/<id>/dispatch-resolution.json when that record is clear, else
+#   with the rules' default profiles (a match with any one passes). It reads the
+#   record rather than re-running the resolver, which needs a provider key. A
+#   difference adds dispatch_mismatch=<difference> to the task record and appends one
+#   `note:` status line for the parent mate to relay to main. It never refuses.
 # Batch dispatch: pass one or more `id=repo` pairs instead of a single <id> <project>, e.g.
 #     fm-spawn.sh fix-a-k3=projects/foo add-b-q7=projects/bar [--scout]
 #   Each pair re-execs this script in single-task mode, so the single path stays the only
@@ -3725,6 +3734,33 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" = ship ] && [ "$AGENT_SET" -eq 0 ] && [ -z
       echo "error: config/crew-default-agent holds '$AGENT'; it must be a plain agent name of letters, digits, dot, underscore, or dash" >&2
       exit 1
     }
+  fi
+fi
+# A dispatch override is allowed to differ from the rules, but never silently:
+# compare the launch that is final here (the default agent above is applied) with
+# what the resolver recorded for this brief, or with the rules' default when the
+# record is not clear. The record is read instead of re-running the resolver
+# because that needs a model provider key and sends the brief to it. A field the
+# expected profile leaves unset is unbound, as in the clear-selection check above.
+# The result is advisory: it is written to the task record and one status line,
+# and it never refuses the spawn.
+DISPATCH_MISMATCH=
+if [ -n "$DISPATCH_OVERRIDE" ] && [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ] \
+  && [ -f "$CONFIG/crew-dispatch.json" ]; then
+  dispatch_expected=
+  if [ "$dispatch_status" = clear ]; then
+    dispatch_expected=$(jq -nc --arg h "$selected_harness" --arg m "$selected_model" --arg e "$selected_effort" --arg a "$selected_agent" \
+      '[{harness: $h, model: $m, effort: $e, agent: $a}]' 2>/dev/null) || dispatch_expected=
+  else
+    dispatch_expected=$(jq -c '(.default // empty) | if type == "array" then . else [.] end' "$CONFIG/crew-dispatch.json" 2>/dev/null) || dispatch_expected=
+  fi
+  if [ -n "$dispatch_expected" ]; then
+    DISPATCH_MISMATCH=$(jq -nr --argjson exp "$dispatch_expected" --arg h "$HARNESS" --arg m "${MODEL:-}" --arg e "${EFFORT:-}" --arg a "${AGENT:-}" '
+      def shown($x): if ($x // "") == "" then "default" else $x end;
+      def unbound($want; $got): ($want // "") == "" or $want == $got;
+      def desc: "\(.harness)/\(shown(.model))/\(shown(.effort))/agent=\(if (.agent // "") == "" then "none" else .agent end)";
+      if any($exp[]; .harness == $h and unbound(.model; $m) and unbound(.effort; $e) and unbound(.agent; $a)) then empty
+      else "chose \({harness: $h, model: $m, effort: $e, agent: $a} | desc) but the dispatch rules expect \($exp | map(desc) | join(" or "))" end' 2>/dev/null | tr -cd '[:print:]') || DISPATCH_MISMATCH=
   fi
 fi
 # Ultra is an explicit native capability, never a Pi thinking-level alias.
@@ -7728,6 +7764,7 @@ preserve_relaunch_meta() {
   echo "model=${MODEL:-default}"
   echo "effort=${EFFORT:-default}"
   [ -z "$DISPATCH_OVERRIDE" ] || printf 'dispatch_override=%s\n' "$DISPATCH_OVERRIDE"
+  [ -z "$DISPATCH_MISMATCH" ] || printf 'dispatch_mismatch=%s\n' "$DISPATCH_MISMATCH"
   # The detected OpenCode major, recorded so fm-control sends the exit key this
   # agent's TUI understands. Written only when a version was resolved, so a
   # non-opencode or undetectable task record stays byte-identical.
@@ -8739,4 +8776,8 @@ SPAWN_ACCOUNT=
 # Opt-in Herdr project groups (docs/herdr-backend.md "Project groups") tag the
 # new endpoint now rather than at the next watcher poll; off costs one file test.
 [ ! -e "$CONFIG/herdr-project-groups" ] || [ "$BACKEND" != herdr ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-herdr-groups.sh" sync "$ID" || true
+# The one status line a parent mate must relay to main (header "Dispatch override
+# mismatch"); a `note:` surfaces once in the unread-status view without opening a
+# decision, so the spawn stays non-blocking.
+[ -z "$DISPATCH_MISMATCH" ] || printf '%s\n' "$(status_stamp_line "note: dispatch override differs from the dispatch rules - $DISPATCH_MISMATCH - parent mate: relay this to main")" >>"$STATE/$ID.status" || true
 echo "spawned $ID harness=$HARNESS kind=$KIND$SPAWN_DELIVERY window=$META_WINDOW worktree=$WT$SPAWN_ACCOUNT"
