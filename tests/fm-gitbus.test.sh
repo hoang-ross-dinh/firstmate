@@ -33,7 +33,7 @@ remote_files() {  # <branch>
 test_absent_config_is_off_and_role_is_never_inferred() {
   local home="$TMP_ROOT/off" out rc=0
   mkdir -p "$home"
-  out=$(GITBUS_ROLE=server HOSTNAME=devbox FM_GITBUS_ROLE=server FM_HOME="$home" "$GB" poll) || rc=$?
+  out=$(GITBUS_ROLE=server HOSTNAME=server-hostFM_GITBUS_ROLE=server FM_HOME="$home" "$GB" poll) || rc=$?
   expect_code 0 "$rc" "poll without config/gitbus"
   assert_equals "" "$out" "poll without config prints nothing"
   rc=0
