@@ -4033,3 +4033,26 @@ A live lock, a missing `lsof`, any failed check, or any other fetch failure keep
 Every wait, retry, and removal is printed to stderr, and a successful recovery also prints one `recovered:` summary line to stdout so a session-start refresh - which discards fleet-sync stderr and relays only stdout - still surfaces it.
 
 The shared staleness proof lives in `bin/fm-lock-lib.sh`, which both `fm-teardown.sh` and `fm-fleet-sync.sh` use.
+
+## Git message bus (config/gitbus)
+
+`config/gitbus` makes a home a client or a server of the git message bus.
+[Git message bus](git-message-bus.md) owns the protocol and the duties of each role.
+Without the file, the home does not use the bus.
+Write and change it with `bin/fm-gitbus.sh enable` and `disable`, and read one value with `fm-gitbus.sh get <key>`.
+
+The file holds one `key=value` per line, and blank lines and lines that start with `#` are ignored.
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `enabled` | `1` while the home takes part, `0` while it only finishes open tasks | `1` |
+| `role` | `client` or `server`, never inferred | none |
+| `remote` | The bus remote, any git URL, without an embedded password or token | none |
+| `pair` | The pair name of a client | none |
+| `pairs` | A comma-separated list of pair names of a server | none |
+| `ack_limit_minutes` | Minutes a client waits for an ack before it raises a blocker | `15` |
+| `silence_limit_minutes` | Minutes a client waits for a status from a running task before it raises a blocker | `120` |
+| `poll_interval_seconds` | Seconds between polls by the monitoring source | `60` |
+
+A pair name uses lowercase letters, digits and hyphens.
+`config/gitbus` is not on the config inheritance allowlist, so inheritance never copies it into a secondmate home.

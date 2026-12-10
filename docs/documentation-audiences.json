@@ -446,6 +446,10 @@
       "audience": "operator-current"
     },
     {
+      "path": "docs/git-message-bus.md",
+      "audience": "operator-current"
+    },
+    {
       "path": "docs/herdr-backend.md",
       "audience": "operator-current"
     },
