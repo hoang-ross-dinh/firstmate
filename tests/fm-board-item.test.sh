@@ -783,6 +783,71 @@ test_show_prints_the_item_json_and_writes_and_publishes_nothing() {
   expect_code 2 "$STATUS" "show with an edit flag"
   pass "--show prints the item JSON and writes and publishes nothing"
 }
+QFILE="$TMP_ROOT/questions.json"
+write_questions() {  # [jq filter applied to a valid two-question list]
+  jq -c "${1:-.}" > "$QFILE" <<'J'
+[{"id":"Q1","text":"Which queue drains first?","context":"Synthetic background for the first question.","recommended":"B",
+  "options":[{"term":"A","means":"Drain the old queue.","next":"The worker starts."},{"term":"B","means":"Drain the new queue."}]},
+ {"id":"Q2","text":"When should it run?","context":"Synthetic background for the second question.",
+  "options":[{"term":"A","means":"Run it now."},{"term":"B","means":"Run it tonight."}]}]
+J
+}
+
+test_questions_file_replaces_the_whole_list_and_clear_questions_empties_it() {
+  new_recap
+  write_questions
+  run_item --key beta --questions-file "$QFILE" --no-publish
+  expect_code 0 "$STATUS" "a valid questions file"
+  assert_equals '["Q1","Q2"]' "$(jq -c '[.tasks.beta.questions[].id]' "$RECAP")" "both questions were stored"
+  assert_equals 'B' "$(jq -r '.tasks.beta.questions[0].recommended' "$RECAP")" "the recommended term was stored"
+  assert_equals '["ok"]' "$(jq -c '.tasks.beta.reply_terms' "$RECAP")" "questions left the reply terms alone"
+  write_questions '[.[0]]'
+  run_item --key beta --questions-file "$QFILE" --no-publish
+  assert_equals '["Q1"]' "$(jq -c '[.tasks.beta.questions[].id]' "$RECAP")" "a second file replaced the list"
+  run_item --key beta --clear-questions --no-publish
+  expect_code 0 "$STATUS" "clear-questions"
+  assert_equals '[]' "$(jq -c '.tasks.beta.questions' "$RECAP")" "clear-questions stored an empty list"
+  run_item --key beta --clear-questions --questions-file "$QFILE" --no-publish
+  expect_code 2 "$STATUS" "clear-questions with a questions file"
+  pass "questions-file replaces the whole list and clear-questions empties it"
+}
+
+test_a_bad_questions_file_exits_2_naming_the_question_and_writes_nothing() {
+  local before
+  new_recap
+  before=$(cat "$RECAP")
+  write_questions '.[1].context = ""'
+  run_item --key beta --questions-file "$QFILE"
+  expect_code 2 "$STATUS" "a question with no context"
+  assert_contains "$(cat "$ERR")" "question Q2: context is missing" "the refusal names the question"
+  write_questions '.[0].options[0].means = ""'
+  run_item --key beta --questions-file "$QFILE"
+  expect_code 2 "$STATUS" "an option with no means"
+  assert_contains "$(cat "$ERR")" "question Q1: options[0].means is missing" "the refusal names the question and option"
+  write_questions '.[0].recommended = "Z"'
+  run_item --key beta --questions-file "$QFILE"
+  expect_code 2 "$STATUS" "an unknown recommended term"
+  write_questions '.[1].id = "Q1"'
+  run_item --key beta --questions-file "$QFILE"
+  expect_code 2 "$STATUS" "a repeated question id"
+  printf 'not json' > "$QFILE"
+  run_item --key beta --questions-file "$QFILE"
+  expect_code 2 "$STATUS" "a file that is not JSON"
+  run_item --key beta --questions-file "$TMP_ROOT/missing.json"
+  expect_code 2 "$STATUS" "a missing file"
+  assert_equals "$before" "$(cat "$RECAP")" "no refusal wrote the file"
+  [ ! -s "$STUB_LOG" ] || fail "a refusal published"
+  pass "a bad questions file exits 2 naming the question and writes nothing"
+}
+
+test_an_item_edited_without_a_questions_flag_gets_no_questions_field() {
+  new_recap
+  run_item --key beta --summary 'plain edit' --no-publish
+  expect_code 0 "$STATUS" "a plain edit"
+  assert_equals 'false' "$(jq -c '.tasks.beta | has("questions")' "$RECAP")" "an old-style edit stored no questions"
+  pass "an item edited without a questions flag gets no questions field"
+}
+
 
 fm_test_run \
   test_a_one_match_edit_replaces_summary_and_emoji_and_publishes_once \
@@ -823,4 +888,7 @@ fm_test_run \
   test_on_hold_sets_clears_and_refuses_over_200_characters \
   test_delete_removes_the_item_from_the_file_prints_the_note_and_never_publishes \
   test_delete_is_refused_with_new_show_or_an_edit_flag_and_writes_nothing \
-  test_show_prints_the_item_json_and_writes_and_publishes_nothing
+  test_show_prints_the_item_json_and_writes_and_publishes_nothing \
+  test_questions_file_replaces_the_whole_list_and_clear_questions_empties_it \
+  test_a_bad_questions_file_exits_2_naming_the_question_and_writes_nothing \
+  test_an_item_edited_without_a_questions_flag_gets_no_questions_field

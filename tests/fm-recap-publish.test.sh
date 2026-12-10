@@ -2184,6 +2184,123 @@ test_a_context_with_no_problem_shows_only_the_context_heading_and_no_context_sho
   pass "a context with no problem shows only the Context heading, and a task with no context shows none"
 }
 
+# --- questions: one radio group per question ----------------------------------
+
+# Two synthetic questions. Q1 recommends B, Q2 recommends nothing.
+QUESTIONS='[{"id":"Q1","text":"Which queue drains first?","context":"Synthetic background for the first question.","recommended":"B",
+  "options":[{"term":"A","means":"Drain the old queue.","next":"The worker starts."},{"term":"B","means":"Drain the new queue."}]},
+ {"id":"Q2","text":"When should it run?","context":"Synthetic background for the second question.",
+  "options":[{"term":"A","means":"Run it now."},{"term":"B","means":"Run it tonight."}]}]'
+
+questions_home() {  # <name> [extra-json for the revision]
+  local home
+  home=$(make_home "$1")
+  entry 1 '["a"]' "{\"a\": $(rev a queued "Task A" "$(jq -c -n --argjson q "$QUESTIONS" --arg p "$ASK_PROBLEM" --argjson extra "${2:-{\}}" '
+    {held: true, hold_kind: "captain", waiting: true, summary: "The finding in one line.", problem: $p, questions: $q} + $extra')")}" > "$(log_of "$home")"
+  printf '%s\n' "$home"
+}
+
+test_a_question_without_context_or_an_option_without_means_refuses_the_publish_and_names_the_item_and_question() {
+  local home err status=0
+  home=$(make_home questions-bad)
+  write_collect "$home" "[$(collected a queued "Task A")]"
+  write_recap "$home" "$(jq -c -n --argjson q "$QUESTIONS" '{a: {questions: ($q | .[1].context = "")}}')"
+  err=$(publish "$home" 2>&1 >/dev/null) || status=$?
+  [ "$status" != 0 ] || fail "a question with no context was published"
+  assert_contains "$err" "task a: question Q2.context is missing" "the refusal names the item and the question"
+  case "$err" in *"question Q1"*) fail "the passing question was named: $err" ;; esac
+  write_recap "$home" "$(jq -c -n --argjson q "$QUESTIONS" '{a: {questions: ($q | .[0].options[1].means = "  ")}}')"
+  status=0
+  err=$(publish "$home" 2>&1 >/dev/null) || status=$?
+  [ "$status" != 0 ] || fail "an option with no means was published"
+  assert_contains "$err" "task a: question Q1.options[1].means is missing" "the refusal names the item, the question, and the option"
+  write_recap "$home" "$(jq -c -n --argjson q "$QUESTIONS" '{a: {questions: ($q | .[0].recommended = "Z")}}')"
+  status=0
+  err=$(publish "$home" 2>&1 >/dev/null) || status=$?
+  [ "$status" != 0 ] || fail "a recommended term outside the options was published"
+  assert_contains "$err" "task a: question Q1.recommended must be the term of one of its options" "the unknown recommended term is named"
+  [ ! -s "$(log_of "$home")" ] || fail "a refused publish wrote the log"
+  pass "a question with no context, an option with no means, or an unknown recommended term refuses the publish naming the item and question"
+}
+
+test_questions_are_stored_in_one_shape_kept_when_omitted_cleared_and_restored() {
+  local home out
+  home=$(make_home questions-store)
+  write_collect "$home" "[$(collected a queued "Task A")]"
+  write_recap "$home" "$(jq -c -n --argjson q "$QUESTIONS" '{a: {questions: $q}}')"
+  publish "$home" >/dev/null || fail "a publish with questions failed"
+  out=$(tail -1 "$(log_of "$home")")
+  printf '%s' "$out" | jq -e '.revisions.a.questions | length == 2 and .[0].recommended == "B" and (.[1] | has("recommended") | not)
+    and .[0].options[1].next == "" and .[0].options[0].next == "The worker starts."' >/dev/null \
+    || fail "the questions were not stored in one shape: $out"
+  printf '%s' "$out" | jq -e '.revisions.a | (has("options") | not) and .reply_terms == []' >/dev/null \
+    || fail "questions touched options or reply_terms: $out"
+  write_recap "$home" '{"a":{"summary":"A later edit that leaves the questions out."}}'
+  publish "$home" >/dev/null || fail "a publish that omits the questions failed"
+  tail -1 "$(log_of "$home")" | jq -e '.revisions.a.questions | length == 2' >/dev/null || fail "an omitted questions list lost its value"
+  home_run "$home" "$PUBLISH" restore "$home/restored.json" >/dev/null || fail "restore failed"
+  jq -e '.tasks.a.questions | length == 2' "$home/restored.json" >/dev/null || fail "restore dropped the questions"
+  write_recap "$home" '{"a":{"questions":[]}}'
+  publish "$home" >/dev/null || fail "a publish clearing the questions failed"
+  tail -1 "$(log_of "$home")" | jq -e '.revisions.a | has("questions") | not' >/dev/null || fail "an empty list did not clear the questions"
+  pass "questions are stored in one shape, kept when omitted, restored, and cleared by an empty list"
+}
+
+test_the_panel_shows_one_radio_group_per_question_with_its_text_context_and_options() {
+  local home board out
+  home=$(questions_home questions-panel)
+  board=$(refresh_board "$home")
+  out=$(render_task "$board" a)
+  printf '%s' "$out" | jq -e '[.nodes[] | select(.cls == "rb-q__text") | .text] == ["Q1 - Which queue drains first?", "Q2 - When should it run?"]' >/dev/null \
+    || fail "the panel did not list one legend per question: $(printf '%s' "$out" | all_text)"
+  printf '%s' "$out" | jq -e '[.nodes[] | .text] | (index("Synthetic background for the first question.") != null)
+    and (index("Synthetic background for the second question.") != null)' >/dev/null \
+    || fail "a question lost its context"
+  printf '%s' "$out" | jq -e '[.nodes[] | select(.tag == "input" and (.value | test("^Q[12] "))) | .value] == ["Q1 A", "Q1 B", "Q2 A", "Q2 B"]' >/dev/null \
+    || fail "the radios are not one group per question: $(printf '%s' "$out" | jq -c '[.nodes[] | select(.tag == "input") | .value]')"
+  printf '%s' "$out" | jq -e '[.nodes[] | .text] | (index("Drain the old queue.") != null) and (index("Run it tonight.") != null)' >/dev/null \
+    || fail "an option lost its meaning"
+  pass "the panel shows one radio group per question with its text, context, and own options"
+}
+
+test_one_queued_answer_holds_the_pick_per_question_plus_free_text_and_the_recommendation_is_preselected() {
+  local home board out
+  home=$(questions_home questions-answer)
+  board=$(refresh_board "$home")
+  # Q1 recommends B, so submitting with only Q2 picked still carries Q1 B.
+  out=$(render "$board" '[{"click":{"attr":"data-task","value":"a"}},{"check":{"value":"Q2 A"}},{"submit":{"question":"a"}}]')
+  printf '%s' "$out" | jq -e '.queued | length == 1 and (.[0].data | .selection == "Q1 B, Q2 A" and .question == "a" and .note == "")' >/dev/null \
+    || fail "the recommended pick was not pre-selected: $(printf '%s' "$out" | jq -c .queued)"
+  out=$(render "$board" '[{"click":{"attr":"data-task","value":"a"}},{"check":{"value":"Q1 A"}},{"check":{"value":"Q2 B"}},{"fill":{"name":"note","value":"also do the cleanup"}},{"submit":{"question":"a"}}]')
+  printf '%s' "$out" | jq -e '.queued | length == 1 and (.[0].data | .selection == "Q1 A, Q2 B" and .note == "also do the cleanup")' >/dev/null \
+    || fail "the answer did not hold one pick per question plus the free text: $(printf '%s' "$out" | jq -c .queued)"
+  pass "one queued answer holds the pick per question plus free text, and the recommended option is pre-selected"
+}
+
+test_an_item_without_questions_keeps_the_flat_option_list_and_its_answer_shape() {
+  local home board out
+  home=$(ask_panel_home no-questions)
+  board=$(refresh_board "$home")
+  out=$(render_task "$board" a)
+  printf '%s' "$out" | jq -e '[.nodes[] | select(.cls == "rb-q__text")] | length == 0' >/dev/null \
+    || fail "an item with no questions showed a question group"
+  out=$(render "$board" '[{"click":{"attr":"data-task","value":"a"}},{"check":{"value":"go-b"}},{"submit":{"question":"a"}}]')
+  printf '%s' "$out" | jq -e '.queued | length == 1 and (.[0].data | .selection == "go-b")' >/dev/null \
+    || fail "the flat answer shape changed: $(printf '%s' "$out" | jq -c .queued)"
+  pass "an item without questions keeps the flat option list and its answer shape"
+}
+
+test_a_waiting_item_with_questions_counts_as_having_options_under_the_strict_rule() {
+  local home
+  home=$(make_home questions-strict)
+  mkdir -p "$home/config"
+  : > "$home/config/board-item-rule-strict"
+  write_collect "$home" "[$(collected w queued "Task W" '{"waiting":true}')]"
+  jq -c -n --arg t "$STRICT_TEXT" --argjson q "$QUESTIONS" '{schema: "fm-recap.v1", tasks: {w: {problem: $t, context: $t, questions: $q}}}' > "$home/recap.json"
+  publish "$home" >/dev/null || fail "a waiting item with questions was refused under the strict rule"
+  pass "a waiting item with questions counts as having options under the strict rule"
+}
+
 # --- the strict board rule ----------------------------------------------------
 
 STRICT_TEXT='A synthetic sentence that is comfortably longer than forty characters.'
@@ -3320,4 +3437,10 @@ fm_test_run \
   test_the_last_response_falls_back_to_the_newest_reply_only_without_an_answer \
   test_a_newer_answer_replaces_the_older_one_in_the_last_response \
   test_hostile_markdown_in_the_last_response_renders_inert \
-  test_a_poll_updates_the_last_response_keeping_scroll_focus_and_an_unsent_comment
+  test_a_poll_updates_the_last_response_keeping_scroll_focus_and_an_unsent_comment \
+  test_a_question_without_context_or_an_option_without_means_refuses_the_publish_and_names_the_item_and_question \
+  test_questions_are_stored_in_one_shape_kept_when_omitted_cleared_and_restored \
+  test_the_panel_shows_one_radio_group_per_question_with_its_text_context_and_options \
+  test_one_queued_answer_holds_the_pick_per_question_plus_free_text_and_the_recommendation_is_preselected \
+  test_an_item_without_questions_keeps_the_flat_option_list_and_its_answer_shape \
+  test_a_waiting_item_with_questions_counts_as_having_options_under_the_strict_rule

@@ -196,6 +196,8 @@ a { color: inherit; text-decoration: none; }
 .rb-opts { display: flex; flex-direction: column; gap: 10px; }
 .rb-opt { display: flex; gap: 8px; align-items: baseline; }
 .rb-opt__body { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.rb-q { border: 0; margin: 0 0 14px; padding: 0; min-width: 0; }
+.rb-q__text { font-weight: 800; color: var(--text-strong); padding: 0; margin-bottom: 4px; }
 .rb-opt__term { font-weight: 800; color: var(--text-strong); }
 .rb-opt__next { font-size: var(--fs-sm); color: var(--text-faint); }
 .rb-block { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
@@ -306,7 +308,7 @@ a { color: inherit; text-decoration: none; }
   var COMMENT_LIMIT = 2000;
   var SHOWN = ["state", "title", "home", "repo", "hold_reason", "blockers", "pr_url",
     "issue_url", "note", "summary", "emoji", "theme", "reply_terms", "kind", "hold_kind",
-    "hold_until", "close", "on_hold", "links", "problem", "context", "options"];
+    "hold_until", "close", "on_hold", "links", "problem", "context", "options", "questions"];
 
   var st = { iter: data.iteration, filter: "open", task: null, arrived: false, q: "" };
   var FILTERS = [["open", "Open"], ["changed", "Changed in this iteration"],
@@ -437,15 +439,31 @@ a { color: inherit; text-decoration: none; }
     });
     return out;
   }
+  /* The questions an item asks the captain, each with its own options. A malformed entry is dropped, so a hand-edited log cannot break the panel. */
+  function callQuestions(rev) {
+    var out = [];
+    (Array.isArray(rev.questions) ? rev.questions : []).forEach(function (q) {
+      if (!q || typeof q.id !== "string" || !q.id || !Array.isArray(q.options)) return;
+      var opts = [];
+      q.options.forEach(function (o) {
+        if (o && typeof o.term === "string" && o.term) opts.push({ term: o.term, means: typeof o.means === "string" ? o.means : "", next: typeof o.next === "string" ? o.next : "" });
+      });
+      if (!opts.length) return;
+      out.push({ id: q.id, text: typeof q.text === "string" ? q.text : "", context: typeof q.context === "string" ? q.context : "",
+        recommended: typeof q.recommended === "string" ? q.recommended : "", options: opts });
+    });
+    return out;
+  }
   /* The text warnings of an open task. The board only flags: no summary, a summary under the
      minimum words (waived once the task has a problem and options, which carry the detail), text
      naming a ticket key or MR reference that no link carries, and the four ask checks: an ask with no
      problem, an option with no meaning, an ask whose task is not held, a held task with no call. An
      ask is a task with options or reply terms. */
   function textFlags(rev) {
-    var out = [], s = (rev.summary || "").trim(), opts = callOptions(rev), ask = opts.length > 0;
+    var out = [], s = (rev.summary || "").trim(), opts = callOptions(rev), qs = callQuestions(rev), ask = opts.length > 0 || qs.length > 0;
+    qs.forEach(function (q) { q.options.forEach(function (o) { opts.push(o); }); });
     var problem = (typeof rev.problem === "string" ? rev.problem : "").trim();
-    var structured = !!problem && Array.isArray(rev.options) && rev.options.length > 0;
+    var structured = !!problem && ((Array.isArray(rev.options) && rev.options.length > 0) || qs.length > 0);
     if (rev.state === "done") return out;
     var words = s ? s.split(/\s+/).length : 0;
     if (!s) out.push({ badge: "no summary", text: "No summary yet." });
@@ -780,6 +798,8 @@ a { color: inherit; text-decoration: none; }
     if (relay) panel.appendChild(el("div", "rb-row__sub", "Answer goes to " + task.home + " through the first mate"));
     var form = questionForm(relay ? "answer." + slug(task.key) : task.id);
     var opts = el("div", "rb-opts");
+    var qs = callQuestions(rev);
+    if (qs.length) { questionsCard(panel, form, task, rev, relay, qs); parent.appendChild(panel); return; }
     var radios = [], terms = {};
     callOptions(rev).concat(relay ? [] : [{ term: "reconcile", means: "", next: "" }]).forEach(function (o) {
       var term = o.term;
@@ -832,6 +852,68 @@ a { color: inherit; text-decoration: none; }
     });
     panel.appendChild(form);
     parent.appendChild(panel);
+  }
+
+  /* One radio group per question, each with the question text, its context, and its own options.
+     The queued answer holds one "<id> <term>" pick per question, such as "Q1 A, Q2 B", plus the
+     free text. A recommended option is pre-selected, so the captain changes only what differs. */
+  function questionsCard(panel, form, task, rev, relay, qs) {
+    var groups = [];
+    qs.forEach(function (q) {
+      var box = el("fieldset", "rb-q");
+      box.appendChild(el("legend", "rb-q__text", q.id + " - " + q.text));
+      if (q.context) box.appendChild(el("div", "rb-row__sub", q.context));
+      var opts = el("div", "rb-opts"), radios = [];
+      q.options.forEach(function (o) {
+        var lab = el("label", "rb-opt");
+        var input = document.createElement("input");
+        input.type = "radio"; input.name = "q-" + slug(q.id); input.value = q.id + " " + o.term;
+        input.checked = o.term === q.recommended;
+        radios.push(input);
+        lab.appendChild(input);
+        var text = el("div", "rb-opt__body");
+        text.appendChild(el("span", "rb-opt__term", o.term));
+        if (o.means) text.appendChild(el("span", "", o.means));
+        if (o.next) text.appendChild(el("span", "rb-opt__next", "Next: " + o.next));
+        if (o.term === q.recommended) text.appendChild(el("span", "rb-opt__next", "Recommended"));
+        lab.appendChild(text);
+        opts.appendChild(lab);
+        track(input, form, "change");
+      });
+      box.appendChild(opts);
+      form.appendChild(box);
+      groups.push(radios);
+    });
+    var note = document.createElement("input");
+    note.type = "text"; note.name = "note"; note.className = "rb-field";
+    note.placeholder = "or add your own words";
+    form.appendChild(note);
+    track(note, form, "input");
+    var ui = footer(form, "Queue answer", "primary");
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      ui.limit.textContent = "";
+      var picks = [];
+      groups.forEach(function (radios) {
+        var picked = radios.filter(function (r) { return r.checked; })[0];
+        if (picked) picks.push(picked.value);
+      });
+      var value = picks.join(", ");
+      var text = (note.value || "").trim();
+      var shown = value ? (text ? value + " - " + text : value) : text;
+      if (!shown) return;
+      if (utf8Length(shown) > (relay ? COMMENT_LIMIT : 512)) { ui.limit.textContent = "Answer is too long to queue (" + (relay ? COMMENT_LIMIT : 512) + " bytes maximum)."; return; }
+      if (relay) {
+        queue(form, "Answer for " + task.home + " - " + rev.title + ": " + shown, rev.title + " -> " + shown,
+          { schema: "fm-bearings-comment.v1", kind: "answer", task: task.key, iteration: data.iteration, text: shown });
+      } else {
+        var ctx = { schema: "fm-bearings-answer.v1", question: task.id, selection: value, note: text };
+        if (rev.close) ctx.close = rev.close;
+        queue(form, "Captain's Call answer - " + rev.title + ": " + shown, rev.title + " -> " + shown, ctx);
+      }
+      ui.queued.hidden = false;
+    });
+    panel.appendChild(form);
   }
 
   /* The hold reason is the owning home's own text and can differ from the recap, so it stays reachable but closed until the captain opens it. */
@@ -1195,7 +1277,7 @@ a { color: inherit; text-decoration: none; }
     jiraKeys(rev.title + " " + (rev.note || "")).forEach(function (k) { links.appendChild(JIRA_BASE ? link(JIRA_BASE + k, k) : el("span", "", k)); });
     top.appendChild(links);
     box.appendChild(top);
-    if (rev.waiting || callOptions(rev).length) {
+    if (rev.waiting || callOptions(rev).length || callQuestions(rev).length) {
       callCard(box, task, rev);
       holdReason(box, task, rev);
     }

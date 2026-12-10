@@ -54,6 +54,7 @@
 # bin/fm-board-item.sh uses the same default. restore writes the recap file from
 # the log: for each task in the newest iteration it takes the last stored revision
 # and keeps the first mate fields of that revision (summary, problem, context, options,
+# questions,
 # emoji, theme, reply_terms, close, on_hold, links). It refuses to replace a non-empty file
 # unless --force is given, because that file may hold edits not yet published.
 # The log cannot give back an answer, which a revision keeps only for its own
@@ -68,6 +69,10 @@
 #                                "problem": "...", "context": "...",
 #                                "options": [{ "term": "merge", "means": "...",
 #                                              "next": "..." }],
+#                                "questions": [{ "id": "Q1", "text": "...",
+#                                               "context": "...", "recommended": "A",
+#                                               "options": [{ "term": "A", "means": "...",
+#                                                             "next": "..." }] }],
 #                                "close": "release",
 #                                "on_hold": "waiting: first review feedback",
 #                                "answer": { "to": "<note id>", "text": "..." },
@@ -120,6 +125,22 @@
 # options keeps a reply_terms sent beside the empty list, which bin/fm-board-item.sh
 # sets to match. Both fields keep their last value when omitted, and a task with
 # neither stores neither.
+# questions is the list of questions an item asks the captain, 1 to 8 items of
+# { id, text, context, options, recommended }. The board shows one radio group per
+# question, with the question text, its context, and its own options, and it queues
+# one answer that holds the pick per question, such as "Q1 A, Q2 B", plus any free
+# text. id is 1 to 16 letters, digits, dots, dashes, or underscores and is unique in
+# the item. text is the question (1 to 300 characters). context is what the captain
+# needs to read the question (1 to 600 characters, not blank). options is 1 to 6 items
+# of { term, means, next } with the limits of the item options, except that means is
+# required and not blank, because an option the captain cannot read is not a choice.
+# recommended is optional and, when set, names the term of one option of that
+# question, which the board pre-selects. A question with no context, or an option
+# with no means, rejects the publish whole and names the task key, the question id,
+# and the field. An empty list clears the questions. They are stored only while set,
+# keep their last value when omitted, and do not touch options or reply_terms. An
+# item with questions counts as an item with options for the ask checks and the
+# strict board rule. An item without questions renders and behaves as before.
 # A rejected publish prints one line per problem, each naming the task key and the
 # field (a link or option names its index and sub-field, such as links[1].kind).
 #
@@ -435,6 +456,44 @@ validate_recap() {  # <recap.json>
                  end
              end
            else empty end),
+          (if ($v | has("questions")) then
+             if ($v.questions | type) != "array" then "task \($k): questions must be an array"
+             elif ($v.questions | length) > 8 then "task \($k): questions must hold 8 items or fewer"
+             else
+               ($v.questions | to_entries[]) as $qe | $qe.key as $i | $qe.value as $q
+               | (if ($q | type) == "object" and ($q.id | isstr and length > 0) then "question \($q.id)" else "questions[\($i)]" end) as $qn
+               | "task \($k): \($qn)" as $at
+               | if ($q | type) != "object" then "\($at) must be an object"
+                 else
+                   (if ($q.id | isstr and test("^[A-Za-z0-9._-]{1,16}$")) then empty
+                    else "\($at).id must be 1 to 16 letters, digits, dots, dashes, or underscores" end),
+                   (if ([$v.questions[] | select(type == "object") | .id] | map(select(. == $q.id)) | length) > 1
+                    then "\($at).id is used by more than one question" else empty end),
+                   (if ($q.text | isstr and length > 0 and length <= 300 and test("\\S")) then empty
+                    else "\($at).text is missing, it must be 1 to 300 characters" end),
+                   (if ($q.context | isstr and length <= 600 and test("\\S")) then empty
+                    else "\($at).context is missing, it must be 1 to 600 characters" end),
+                   (if ($q.options | type) != "array" or ($q.options | length) < 1 or ($q.options | length) > 6
+                    then "\($at).options must hold 1 to 6 items"
+                    else
+                      ($q.options | to_entries[]) as $oe | $oe.key as $j | $oe.value as $o
+                      | "\($at).options[\($j)]" as $oat
+                      | if ($o | type) != "object" then "\($oat) must be an object"
+                        else
+                          (if ($o.term | isstr and length > 0 and length <= 64) then empty
+                           else "\($oat).term must be a string of 1 to 64 characters" end),
+                          (if ($o.means | isstr and length <= 300 and test("\\S")) then empty
+                           else "\($oat).means is missing, it must be 1 to 300 characters" end),
+                          (if ($o | has("next") | not) or ($o.next | isstr and length <= 200) then empty
+                           else "\($oat).next must be a string of 200 characters or fewer" end)
+                        end
+                    end),
+                   (if ($q | has("recommended")) and ($q.recommended != "")
+                       and (($q.options | type) != "array" or ([$q.options[]? | select(type == "object") | .term] | index($q.recommended)) == null)
+                    then "\($at).recommended must be the term of one of its options" else empty end)
+                 end
+             end
+           else empty end),
           (if ($v | has("links")) then
              if ($v.links | type) != "array" then "task \($k): links must be an array"
              else
@@ -541,6 +600,12 @@ compose_entry() {  # <entries.json> <collected.json> <recap.json>
         + (($mine.problem // $old.problem // "") as $p | if $p != "" then {problem: $p} else {} end)
         + (($mine.context // $old.context // "") as $x | if $x != "" then {context: $x} else {} end)
         + (if ($opts | length) > 0 then {options: $opts} else {} end)
+        # questions are stored in one shape like options, and only while set.
+        + ((($mine.questions // $old.questions // [])
+            | map({id, text, context,
+                   options: (.options | map({term, means, next: (.next // "")}))}
+                  + (if (.recommended // "") != "" then {recommended} else {} end))) as $qs
+           | if ($qs | length) > 0 then {questions: $qs} else {} end)
         # links are stored only when present, so a task without any keeps its
         # earlier revision unchanged.
         # on_hold is stored only while set, so an unmarked task keeps its
@@ -620,7 +685,7 @@ check_strict() {  # <entries.json> <collected.json> <entry-json> [<recap.json>]
             elif $n < $floor then "task \($k): \($f) holds \($n) characters, the floor is \($floor)"
             elif $n > 600 then "task \($k): \($f) holds \($n) characters, the limit is 600"
             else empty end),
-        (if $t.waiting then
+        (if $t.waiting and (($rev.questions // []) | length) == 0 then
            (($rev.options // []) as $o
             | if ($o | length) == 0 then "task \($k): options are missing, an item that waits on the captain needs 1 to 6"
               else ($o | to_entries[]) as $e
@@ -878,6 +943,7 @@ command_restore() {
              + (if (.problem // "") != "" then {problem} else {} end)
              + (if (.context // "") != "" then {context} else {} end)
              + (if (.options // []) | length > 0 then {options} else {} end)
+             + (if (.questions // []) | length > 0 then {questions} else {} end)
              + (if (.close // "") != "" then {close} else {} end)
              + (if (.on_hold // "") != "" then {on_hold} else {} end)
              + (if (.links // []) | length > 0 then {links} else {} end))}]

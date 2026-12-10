@@ -186,6 +186,8 @@ try {
     } else if (kind === "check") {
       const n = nodes.find((x) => x.tagName === "input" && x.type === "radio" && x.value === arg.value);
       if (!n) throw new Error("no radio: " + JSON.stringify(arg));
+      // A browser keeps one radio of a named group checked, which a board with several question groups relies on.
+      if (n.name) for (const o of nodes) if (o !== n && o.tagName === "input" && o.type === "radio" && o.name === n.name) o.checked = false;
       n.checked = true;
       n.fire("change");
     } else if (kind === "fill") {

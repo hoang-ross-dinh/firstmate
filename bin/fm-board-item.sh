@@ -60,6 +60,25 @@
 #   --clear-options      Set options to [] and reply_terms to [], unless the same
 #                        call gives --reply-term. It cannot be combined with
 #                        --option.
+#   --questions-file <p> Replace the whole questions list with the JSON array in a
+#                        file. A JSON file is the one form because a question holds
+#                        its own options, which a repeatable flag cannot nest
+#                        without a second layer of quoting. The file holds 1 to 8
+#                        objects:
+#                          [{"id": "Q1", "text": "<question>", "context": "<what
+#                            the captain needs to read it>", "recommended": "A",
+#                            "options": [{"term": "A", "means": "<what it does and
+#                            costs>", "next": "<what happens after>"}]}]
+#                        recommended is optional and names the term of one option,
+#                        which the board pre-selects. The board shows one radio
+#                        group per question and queues one answer such as "Q1 A,
+#                        Q2 B" plus free text, so the item needs no --option. The
+#                        limits are the ones in the fm-recap.v1 header of
+#                        fm-recap-publish.sh: a question with no context or an
+#                        option with no means is refused here and by publish, and
+#                        the message names the question id.
+#   --clear-questions    Set questions to []. It cannot be combined with
+#                        --questions-file.
 #   --add-link kind=..,code=..,url=..[,text=..]
 #                        Repeatable. kind is ticket, mr, slack, doc, or report, code
 #                        is 1 to 64 characters, url is http(s) without spaces, text
@@ -219,6 +238,45 @@ parse_option() {  # <spec>
       else $o end'
 }
 
+# The questions array, or one line per problem. The limits repeat validate_recap in
+# fm-recap-publish.sh on purpose: a question that passes here must not make the
+# later publish reject the whole recap, and a missing context or means is named
+# by question id so the first mate can fix it from this message alone.
+check_questions() {  # <json>
+  jq -r '
+    def ok($v; $max): ($v | type == "string") and ($v | test("\\S")) and ($v | length <= $max);
+    if type != "array" or length < 1 or length > 8 then "must be an array of 1 to 8 questions"
+    else
+      . as $all | to_entries[] | .key as $i | .value as $q
+      | (if ($q | type) == "object" and ($q.id | type == "string" and length > 0) then "question \($q.id)" else "questions[\($i)]" end) as $at
+      | if ($q | type) != "object" then "\($at) must be an object"
+        else
+          (if ($q.id | type == "string" and test("^[A-Za-z0-9._-]{1,16}$")) then empty
+           else "\($at): id must be 1 to 16 letters, digits, dots, dashes, or underscores" end),
+          (if ([$all[] | select(type == "object") | .id] | map(select(. == $q.id)) | length) > 1
+           then "\($at): id is used by more than one question" else empty end),
+          (if ok($q.text; 300) then empty else "\($at): text is missing, it must be 1 to 300 characters" end),
+          (if ok($q.context; 600) then empty else "\($at): context is missing, it must be 1 to 600 characters" end),
+          (if ($q.options | type) != "array" or ($q.options | length) < 1 or ($q.options | length) > 6
+           then "\($at): options must hold 1 to 6 items"
+           else
+             ($q.options | to_entries[]) as $oe | $oe.key as $j | $oe.value as $o
+             | if ($o | type) != "object" then "\($at): options[\($j)] must be an object"
+               else
+                 (if ($o.term | type == "string" and length >= 1 and length <= 64) then empty
+                  else "\($at): options[\($j)].term must be 1 to 64 characters" end),
+                 (if ok($o.means; 300) then empty else "\($at): options[\($j)].means is missing, it must be 1 to 300 characters" end),
+                 (if ($o | has("next") | not) or ($o.next | type == "string" and length <= 200) then empty
+                  else "\($at): options[\($j)].next must be 200 characters or fewer" end)
+               end
+           end),
+          (if ($q | has("recommended")) and $q.recommended != ""
+              and (($q.options | type) != "array" or ([$q.options[]? | select(type == "object") | .term] | index($q.recommended)) == null)
+           then "\($at): recommended must be the term of one of its options" else empty end)
+        end
+    end' <<< "$1"
+}
+
 command -v jq >/dev/null 2>&1 || fail 1 "jq is required"
 
 case "${1-}" in
@@ -245,6 +303,8 @@ CLEAR_TERMS=0
 ADD_TERMS=0
 CLEAR_OPTIONS=0
 ADD_OPTIONS=0
+CLEAR_QUESTIONS=0
+HAVE_QUESTIONS=0
 CLEAR_ANSWER=0
 CLEAR_CLOSE=0
 HAVE_CLOSE=0
@@ -275,6 +335,10 @@ while [ "$#" -gt 0 ]; do
       CLEAR_OPTIONS=1
       EDIT=$(jq -c '. + {options: []}' <<< "$EDIT")
       shift; continue ;;
+    --clear-questions)
+      CLEAR_QUESTIONS=1
+      EDIT=$(jq -c '. + {questions: []}' <<< "$EDIT")
+      shift; continue ;;
     --clear-answer)
       CLEAR_ANSWER=1
       shift; continue ;;
@@ -284,7 +348,7 @@ while [ "$#" -gt 0 ]; do
       shift; continue ;;
     --delete) DELETE=1; shift; continue ;;
     --show) SHOW=1; shift; continue ;;
-    --key|--new|--theme|--summary|--summary-file|--problem|--context|--option|--answer-to|--answer-file|--close|--on-hold|--emoji|--reply-term|--add-link|--drop-link) ;;
+    --key|--new|--theme|--summary|--summary-file|--problem|--context|--option|--questions-file|--answer-to|--answer-file|--close|--on-hold|--emoji|--reply-term|--add-link|--drop-link) ;;
     *) fail 2 "unknown argument: $flag" ;;
   esac
   [ "$#" -ge 2 ] || fail 2 "$flag needs a value"
@@ -327,6 +391,14 @@ while [ "$#" -gt 0 ]; do
       ADD_OPTIONS=$((ADD_OPTIONS + 1))
       [ "$ADD_OPTIONS" -le 6 ] || fail 2 "--option was given more than 6 times"
       EDIT=$(jq -c --argjson o "$option" '.options += [$o]' <<< "$EDIT") ;;
+    --questions-file)
+      [ -f "$value" ] || fail 2 "--questions-file does not exist: $value"
+      [ "$HAVE_QUESTIONS" -eq 0 ] || fail 2 "--questions-file was given twice"
+      questions=$(jq -c . -- "$value" 2>/dev/null) || fail 2 "--questions-file is not valid JSON: $value"
+      err=$(check_questions "$questions")
+      [ -z "$err" ] || fail 2 "bad --questions-file: $err"
+      HAVE_QUESTIONS=1
+      EDIT=$(jq -c --argjson q "$questions" '. + {questions: $q}' <<< "$EDIT") ;;
     --answer-to)
       printf '%s' "$value" | grep -qE '^[A-Za-z0-9._-]{1,64}$' \
         || fail 2 "--answer-to must be 1 to 64 letters, digits, dots, dashes, or underscores"
@@ -368,6 +440,7 @@ done
   || fail 2 "--delete and --show take no edit flag"
 [ "$CLEAR_TERMS$ADD_TERMS" != 11 ] || fail 2 "--clear-reply-terms cannot be combined with --reply-term"
 [ "$CLEAR_OPTIONS" -eq 0 ] || [ "$ADD_OPTIONS" -eq 0 ] || fail 2 "--clear-options cannot be combined with --option"
+[ "$CLEAR_QUESTIONS$HAVE_QUESTIONS" != 11 ] || fail 2 "--clear-questions cannot be combined with --questions-file"
 # The publish writes reply_terms from options, so a hand-set term list beside them
 # would be silently overridden, and the two flags are refused instead.
 [ "$ADD_OPTIONS" -eq 0 ] || [ "$ADD_TERMS" -eq 0 ] || fail 2 "--option cannot be combined with --reply-term"
@@ -529,7 +602,8 @@ if [ -n "$entry" ]; then
       [.[] | .revisions[$k]? | select(. != null)] | last // empty
       | select(.state != "done" and (.waiting | not))
       | ((.options // []) | length) as $o | ((.reply_terms // []) | length) as $t
-      | if $o > 0 then $o elif $t > 0 then $t else empty end' <<< "$log" 2>/dev/null || true)
+      | ((.questions // []) | length) as $q
+      | if $q > 0 then $q elif $o > 0 then $o elif $t > 0 then $t else empty end' <<< "$log" 2>/dev/null || true)
     if [ -n "$asks" ]; then
       printf 'fm-board-item: warning: item %s asks the captain (%s options) but its backlog task is not held, so no hold records the call. Hold it with fm-captain-hold.sh or clear the options and reply terms.\n' "$KEY" "$asks" >&2
     fi
