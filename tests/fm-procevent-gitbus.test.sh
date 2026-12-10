@@ -194,6 +194,24 @@ if "$ADAPTER" terminal "$LAB/empty.result"; then fail "a capture ended the sourc
 [ "$("$ADAPTER" source-id)" = gitbus ] || fail "source id is not gitbus"
 ok "classify, terminal and source-id answer as documented"
 
+# The real bus command over a local bare remote: a task the client sends wakes
+# the server's source, and the open task is visible to the client's timers.
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
+REMOTE="$LAB/bus.git"
+CH="$LAB/client"
+SH="$LAB/server"
+git init -q --bare "$REMOTE"
+mkdir -p "$CH" "$SH"
+FM_HOME="$CH" "$FM_ROOT/bin/fm-gitbus.sh" enable --role client --remote "$REMOTE" --pair alpha --poll-interval-seconds 1 >/dev/null || fail "client enable failed"
+FM_HOME="$SH" "$FM_ROOT/bin/fm-gitbus.sh" enable --role server --remote "$REMOTE" --pairs alpha --poll-interval-seconds 1 >/dev/null || fail "server enable failed"
+FM_HOME="$CH" "$FM_ROOT/bin/fm-gitbus.sh" send --kind task --id t1 --body "synthetic task" >/dev/null || fail "client send failed"
+out=$(FM_HOME="$SH" fm_run_timed 20 "$FM_ROOT/bin/fm-procevent-gitbus.sh" poll 2>&1); rc=$?
+[ "$rc" -eq 0 ] || fail "server source did not wake on a real task message (rc=$rc): $out"
+printf '%s\n' "$out" | grep -Eq "^message${T}alpha/in${T}t1${T}task${T}" || fail "server result lacks the task message: $out"
+[ "$(FM_HOME="$CH" "$FM_ROOT/bin/fm-gitbus.sh" open-tasks | cut -f1,3)" = "t1${T}-" ] || fail "client open-tasks does not show the unacked task"
+ok "a task sent through the real bus command wakes the server source"
+
 # arm registers through the real runner, then retire removes it.
 REAL_HOME="$LAB/real-home"
 mkdir -p "$REAL_HOME/state" "$REAL_HOME/config"
