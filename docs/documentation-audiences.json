@@ -1136,6 +1136,194 @@
     {
       "path": "openspec/changes/archive/2026-11-30-board-row-height-cap/tasks.md",
       "audience": "maintainer-architecture"
+    },
+    {
+      "path": ".agents/skills/size-work/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-12-board-chip-layout/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-12-board-chip-layout/specs/recap-board-views/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-12-board-chip-layout/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-16-secondmate-autocompact-window/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-16-secondmate-autocompact-window/specs/spawn-autocompact-window/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-11-16-secondmate-autocompact-window/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-03-board-item-context-field/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-03-board-item-context-field/specs/board-item-context/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-03-board-item-context-field/specs/board-item-strict-rule/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-03-board-item-context-field/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-03-board-report-link/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-03-board-report-link/specs/recap-board-links/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-03-board-report-link/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-03-composer-statusline-footer/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-03-composer-statusline-footer/specs/composer-detection/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-03-composer-statusline-footer/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-03-strict-rule-inherit/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-03-strict-rule-inherit/specs/board-item-strict-rule/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-03-strict-rule-inherit/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-05-crew-window-agent-defaults/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-05-crew-window-agent-defaults/specs/crew-default-agent/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-05-crew-window-agent-defaults/specs/spawn-autocompact-window/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-05-crew-window-agent-defaults/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-05-size-work-convention/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-05-size-work-convention/specs/crew-briefs/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-05-size-work-convention/specs/size-work/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-05-size-work-convention/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-05-spawn-override-mismatch-flag/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-05-spawn-override-mismatch-flag/specs/crew-dispatch/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-05-spawn-override-mismatch-flag/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-05-strict-rule-entryless-warning/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-05-strict-rule-entryless-warning/specs/board-item-strict-rule/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-05-strict-rule-entryless-warning/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-10-board-item-questions/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-10-board-item-questions/specs/recap-board-questions/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-10-board-item-questions/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-10-git-message-bus/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-10-git-message-bus/specs/git-message-bus/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-10-git-message-bus/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/board-item-context/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/board-item-strict-rule/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/composer-detection/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/crew-default-agent/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/git-message-bus/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/recap-board-questions/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/size-work/spec.md",
+      "audience": "maintainer-architecture"
     }
   ]
 }
