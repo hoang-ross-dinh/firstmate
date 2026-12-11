@@ -142,7 +142,7 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
-CONF="$CONFIG/gitbus"
+CONF="$CONFIG/fmbus"
 GB_STATE="$STATE/gitbus"
 CLONE="$DATA/gitbus/repo"
 
@@ -174,49 +174,21 @@ valid_name() {  # <value>: an id, pair or task id
 
 # --- config -----------------------------------------------------------------
 
-cfg() {  # <key>: last assignment wins, surrounding blanks trimmed, "" if unset
-  [ -f "$CONF" ] || return 0
-  sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$CONF" | tail -n1 | sed 's/[[:space:]]*$//'
-}
-
-ROLE='' REMOTE='' PAIR='' PAIRS='' ENABLED=0
-load_conf() {  # sets the globals above; refuses an unusable file
-  local p
-  ROLE=$(cfg role) REMOTE=$(cfg remote) PAIR=$(cfg pair) PAIRS=$(cfg pairs)
-  ENABLED=$(cfg enabled)
-  [ -n "$ENABLED" ] || ENABLED=1
-  case "$ENABLED" in 0|1) ;; *) die 2 "$CONF: enabled must be 0 or 1" ;; esac
-  case "$ROLE" in
-    client)
-      valid_name "$PAIR" || die 2 "$CONF: role=client needs a valid pair"
-      PAIRS=$PAIR
-      ;;
-    server)
-      PAIRS=$(printf '%s' "$PAIRS" | tr ',' ' ')
-      [ -n "$PAIRS" ] || die 2 "$CONF: role=server needs pairs"
-      for p in $PAIRS; do
-        valid_name "$p" || die 2 "$CONF: invalid pair name '$p'"
-      done
-      ;;
-    *) die 2 "$CONF: role must be client or server" ;;
-  esac
-  [ -n "$REMOTE" ] || die 2 "$CONF: remote is not set"
-}
-
-need_conf() {  # an absent file is "off": refuse, because the caller meant to use the bus
-  [ -f "$CONF" ] || die 2 "gitbus is not configured (no $CONF)"
-  load_conf
-}
-
-limit() {  # <key> <default>
+cfg() {  # <key>: the value bin/fm-bus.sh exported as FMBUS_<KEY>, "" if unset
   local v
-  v=$(cfg "$1")
-  [ -n "$v" ] || v=$2
-  case "$v" in
-    ''|*[!0-9]*|0) die 2 "$CONF: $1 must be a positive whole number" ;;
-  esac
-  printf '%s\n' "$v"
+  v="FMBUS_$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+  printf '%s\n' "${!v:-}"
 }
+
+ROLE='' REMOTE='' PAIR='' PAIRS='' ENABLED=1
+load_conf() {  # the front door already validated the file; read what this transport needs
+  ROLE=$(cfg role) REMOTE=$(cfg remote) PAIR=$(cfg pair) PAIRS=$(cfg pairs)
+  [ "$(cfg enabled)" != false ] || ENABLED=0
+  [ "$ROLE" = client ] && PAIRS=$PAIR || PAIRS=$(printf '%s' "$PAIRS" | tr ',' ' ')
+  [ -n "$ROLE" ] && [ -n "$REMOTE" ] || die 2 "run this through fm-bus.sh: the config reaches the transport as FMBUS_* variables"
+}
+
+need_conf() { load_conf; }
 
 # --- bus clone --------------------------------------------------------------
 
@@ -325,102 +297,6 @@ CRED_RE='(glpat-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z
 
 # --- commands ---------------------------------------------------------------
 
-cmd_get() {
-  local key=${1:-} v
-  [ -n "$key" ] || die 2 "get needs a key"
-  case "$key" in
-    ack_limit_minutes) limit ack_limit_minutes 15 ;;
-    silence_limit_minutes) limit silence_limit_minutes 120 ;;
-    poll_interval_seconds) limit poll_interval_seconds 60 ;;
-    enabled)
-      if [ -f "$CONF" ]; then
-        v=$(cfg enabled)
-        printf '%s\n' "${v:-1}"
-      else
-        echo 0
-      fi
-      ;;
-    role|remote|pair|pairs)
-      v=$(cfg "$key")
-      [ -n "$v" ] || exit 1
-      printf '%s\n' "$v"
-      ;;
-    *) die 2 "unknown key '$key'" ;;
-  esac
-}
-
-write_conf() {  # <enabled> <role> <remote> <pair-or-pairs> <limit-lines>
-  local tmp
-  mkdir -p "$CONFIG"
-  tmp=$(mktemp "$CONFIG/.gitbus.XXXXXX")
-  {
-    echo "# Git message bus. Written by bus-transports/git.sh enable and disable."
-    echo "enabled=$1"
-    echo "role=$2"
-    echo "remote=$3"
-    if [ "$2" = client ]; then echo "pair=$4"; else echo "pairs=$4"; fi
-    [ -z "$5" ] || printf '%s\n' "$5"
-  } > "$tmp"
-  mv -f "$tmp" "$CONF"
-}
-
-cmd_enable() {
-  local role="" remote="" pair="" pairs="" lines="" p
-  if [ "$#" -eq 0 ]; then
-    [ -f "$CONF" ] || die 2 "enable needs --role, --remote and --pair or --pairs"
-    load_conf
-    # Keep every setting, including the limits; only the switch changes.
-    local tmp
-    tmp=$(mktemp "$CONFIG/.gitbus.XXXXXX")
-    { grep -v '^[[:space:]]*enabled[[:space:]]*=' "$CONF" || true; echo "enabled=1"; } > "$tmp"
-    mv -f "$tmp" "$CONF"
-    echo "enabled"
-    return 0
-  fi
-  while [ "$#" -gt 0 ]; do
-    [ "$#" -ge 2 ] || die 2 "$1 needs a value"
-    case "$1" in
-      --role) role=$2 ;;
-      --remote) remote=$2 ;;
-      --pair) pair=$2 ;;
-      --pairs) pairs=$2 ;;
-      --ack-limit-minutes) lines="$lines${lines:+$'\n'}ack_limit_minutes=$2" ;;
-      --silence-limit-minutes) lines="$lines${lines:+$'\n'}silence_limit_minutes=$2" ;;
-      --poll-interval-seconds) lines="$lines${lines:+$'\n'}poll_interval_seconds=$2" ;;
-      *) die 2 "unknown enable option '$1'" ;;
-    esac
-    shift 2
-  done
-  case "$role" in
-    client)
-      [ -z "$pairs" ] || die 2 "a client takes --pair, not --pairs"
-      valid_name "$pair" || die 2 "a client needs a valid --pair (lowercase letters, digits, hyphens)"
-      ;;
-    server)
-      [ -z "$pair" ] || die 2 "a server takes --pairs, not --pair"
-      [ -n "$pairs" ] || die 2 "a server needs --pairs"
-      for p in $(printf '%s' "$pairs" | tr ',' ' '); do
-        valid_name "$p" || die 2 "invalid pair name '$p'"
-      done
-      pair=$pairs
-      ;;
-    *) die 2 "--role must be client or server" ;;
-  esac
-  [ -n "$remote" ] || die 2 "enable needs --remote"
-  # A credential in the remote URL would be stored in the config and in the bus
-  # clone; ssh keys or a credential helper carry the login instead.
-  if printf '%s\n' "$remote" | grep -Eq '://[^/@]*:[^/@]*@'; then
-    die 3 "the remote must not embed a password or token"
-  fi
-  write_conf 1 "$role" "$remote" "$pair" "$lines"
-  # Validate what was written (limits included) so a typo fails now.
-  load_conf
-  limit ack_limit_minutes 15 >/dev/null
-  limit silence_limit_minutes 120 >/dev/null
-  limit poll_interval_seconds 60 >/dev/null
-  echo "enabled role=$role"
-}
-
 open_ids() {
   local f
   [ -d "$GB_STATE/open" ] || return 0
@@ -428,28 +304,6 @@ open_ids() {
     [ -f "$f" ] || continue
     basename "$f"
   done
-}
-
-cmd_disable() {
-  local abandon=0 n tmp
-  [ "${1:-}" != --abandon ] || { abandon=1; shift; }
-  [ "$#" -eq 0 ] || die 2 "unknown disable option '$1'"
-  if [ ! -f "$CONF" ]; then
-    echo "already off"
-    return 0
-  fi
-  [ "$abandon" -eq 0 ] || rm -rf "$GB_STATE/open"
-  n=$(open_ids | wc -l | tr -d ' ')
-  if [ "$n" -eq 0 ]; then
-    rm -f "$CONF"
-    echo "disabled: config removed"
-    return 0
-  fi
-  # Open tasks keep the home reading its inbound branch; only new tasks stop.
-  tmp=$(mktemp "$CONFIG/.gitbus.XXXXXX")
-  { grep -v '^[[:space:]]*enabled[[:space:]]*=' "$CONF" || true; echo "enabled=0"; } > "$tmp"
-  mv -f "$tmp" "$CONF"
-  echo "disabled: $n open task(s), still reading until they end"
 }
 
 cmd_send() {
@@ -562,7 +416,7 @@ flush_queued() {  # best effort: push each write branch that is ahead of the rem
 
 cmd_poll() {
   [ "$#" -eq 0 ] || die 2 "poll takes no argument"
-  [ -f "$CONF" ] || return 0
+  [ -n "$(cfg role)" ] || return 0
   load_conf
   if [ "$ENABLED" -eq 0 ] && [ -z "$(open_ids)" ]; then
     return 0
@@ -621,7 +475,7 @@ cmd_ack() {
 }
 
 cmd_open_tasks() {
-  [ -f "$CONF" ] || return 0
+  [ -n "$(cfg role)" ] || return 0
   load_conf
   [ -f "$CLONE/HEAD" ] || [ -z "$(open_ids)" ] || true
   local id sent ref f k first last e hits
@@ -660,7 +514,7 @@ pe_main() (
   CONFIG_DIR="$CONFIG"
   GITBUS_CONFIG="$CONF"
   # FM_GITBUS_BIN is a test seam: the suite swaps the sibling reads for a stub.
-  GITBUS="${FM_GITBUS_BIN:-$SCRIPT_DIR/git.sh}"
+  GITBUS="${FM_GITBUS_BIN:-$SCRIPT_DIR/../fm-bus.sh}"
   ANNOUNCED="$STATE/.gitbus-announced"
 
   SOURCE_ID=git
@@ -845,13 +699,16 @@ cmd=$1
 shift
 case "$cmd" in
   -h|--help|help) usage ;;
-  enable) cmd_enable "$@" ;;
-  disable) cmd_disable "$@" ;;
   send) cmd_send "$@" ;;
   poll) cmd_poll "$@" ;;
   ack) cmd_ack "$@" ;;
   open-tasks) cmd_open_tasks "$@" ;;
-  get) cmd_get "$@" ;;
   procevent) pe_main "$@" ;;
-  *) echo "fm-gitbus: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
+  check)
+    need_conf
+    ensure_clone
+    net ls-remote -q origin >/dev/null 2>&1 || die 4 "the bus remote did not answer"
+    ;;
+  listen|serve) die 2 "the git transport has no $cmd: the monitoring source polls the bus remote" ;;
+  *) echo "git.sh: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
 esac

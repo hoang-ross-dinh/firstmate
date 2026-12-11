@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# bus-transports/git.sh: the git message bus, proven against a local bare repository as
+# fm-bus.sh with transport=git (bus-transports/git.sh): the git message bus, proven against a local bare repository as
 # the bus remote and synthetic data only.
 set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-GB="$ROOT/bin/bus-transports/git.sh"
+GB="$ROOT/bin/fm-bus.sh"
 TMP_ROOT=$(fm_test_tmproot bus-transports-git)
 fm_git_identity
 
@@ -19,8 +19,8 @@ new_bus() {  # <name>
   SH="$d/server"
   git init -q --bare "$REMOTE"
   mkdir -p "$CH" "$SH"
-  FM_HOME="$CH" "$GB" enable --role client --remote "$REMOTE" --pair alpha >/dev/null
-  FM_HOME="$SH" "$GB" enable --role server --remote "$REMOTE" --pairs alpha,beta >/dev/null
+  FM_HOME="$CH" "$GB" enable --transport git --role client --remote "$REMOTE" --pair alpha >/dev/null
+  FM_HOME="$SH" "$GB" enable --transport git --role server --remote "$REMOTE" --pairs alpha,beta >/dev/null
 }
 
 c() { FM_HOME="$CH" "$GB" "$@"; }
@@ -34,12 +34,12 @@ test_absent_config_is_off_and_role_is_never_inferred() {
   local home="$TMP_ROOT/off" out rc=0
   mkdir -p "$home"
   out=$(GITBUS_ROLE=server HOSTNAME=server-hostFM_GITBUS_ROLE=server FM_HOME="$home" "$GB" poll) || rc=$?
-  expect_code 0 "$rc" "poll without config/gitbus"
+  expect_code 0 "$rc" "poll without config/fmbus"
   assert_equals "" "$out" "poll without config prints nothing"
   rc=0
   FM_HOME="$home" "$GB" get role >/dev/null || rc=$?
   expect_code 1 "$rc" "role is unset without a config file, whatever the environment says"
-  assert_equals "0" "$(FM_HOME="$home" "$GB" get enabled)" "enabled is 0 without a file"
+  assert_equals "false" "$(FM_HOME="$home" "$GB" get enabled)" "enabled is false without a file"
   assert_equals "" "$(FM_HOME="$home" "$GB" open-tasks)" "open-tasks prints nothing without a file"
   rc=0
   FM_HOME="$home" "$GB" send --kind task >/dev/null 2>&1 || rc=$?
@@ -57,10 +57,10 @@ test_get_defaults_and_config_fields() {
   assert_equals "15" "$(c get ack_limit_minutes)" "ack limit default"
   assert_equals "120" "$(c get silence_limit_minutes)" "silence limit default"
   assert_equals "60" "$(c get poll_interval_seconds)" "poll interval default"
-  assert_equals "1" "$(c get enabled)" "enabled"
+  assert_equals "true" "$(c get enabled)" "enabled"
   local home="$TMP_ROOT/limits"
   mkdir -p "$home"
-  FM_HOME="$home" "$GB" enable --role client --remote "$REMOTE" --pair alpha \
+  FM_HOME="$home" "$GB" enable --transport git --role client --remote "$REMOTE" --pair alpha \
     --ack-limit-minutes 5 --silence-limit-minutes 30 --poll-interval-seconds 20 >/dev/null
   assert_equals "5" "$(FM_HOME="$home" "$GB" get ack_limit_minutes)" "configured ack limit"
   assert_equals "30" "$(FM_HOME="$home" "$GB" get silence_limit_minutes)" "configured silence limit"
@@ -71,17 +71,17 @@ test_get_defaults_and_config_fields() {
 test_enable_refuses_bad_input() {
   local home="$TMP_ROOT/bad" rc
   mkdir -p "$home"
-  rc=0; FM_HOME="$home" "$GB" enable --role client --remote r >/dev/null 2>&1 || rc=$?
+  rc=0; FM_HOME="$home" "$GB" enable --transport git --role client --remote r >/dev/null 2>&1 || rc=$?
   expect_code 2 "$rc" "client without pair"
-  rc=0; FM_HOME="$home" "$GB" enable --role server --remote r --pair a >/dev/null 2>&1 || rc=$?
+  rc=0; FM_HOME="$home" "$GB" enable --transport git --role server --remote r --pair a >/dev/null 2>&1 || rc=$?
   expect_code 2 "$rc" "server with --pair"
-  rc=0; FM_HOME="$home" "$GB" enable --role boss --remote r --pair a >/dev/null 2>&1 || rc=$?
+  rc=0; FM_HOME="$home" "$GB" enable --transport git --role boss --remote r --pair a >/dev/null 2>&1 || rc=$?
   expect_code 2 "$rc" "unknown role"
-  rc=0; FM_HOME="$home" "$GB" enable --role client --remote r --pair 'a/in' >/dev/null 2>&1 || rc=$?
+  rc=0; FM_HOME="$home" "$GB" enable --transport git --role client --remote r --pair 'a/in' >/dev/null 2>&1 || rc=$?
   expect_code 2 "$rc" "pair with a slash"
-  rc=0; FM_HOME="$home" "$GB" enable --role client --remote 'https://u:pw@host/r.git' --pair a >/dev/null 2>&1 || rc=$?
+  rc=0; FM_HOME="$home" "$GB" enable --transport git --role client --remote 'https://u:pw@host/r.git' --pair a >/dev/null 2>&1 || rc=$?
   expect_code 3 "$rc" "remote that embeds a password"
-  rc=0; FM_HOME="$home" "$GB" enable --role client --remote r --pair a --ack-limit-minutes 0 >/dev/null 2>&1 || rc=$?
+  rc=0; FM_HOME="$home" "$GB" enable --transport git --role client --remote r --pair a --ack-limit-minutes 0 >/dev/null 2>&1 || rc=$?
   expect_code 2 "$rc" "zero limit"
   pass "enable refuses a bad role, pair, remote or limit"
 }
@@ -266,8 +266,8 @@ test_disable_keeps_reading_until_open_tasks_end() {
   c send --kind task --id 7f3a >/dev/null
   out=$(c disable)
   assert_contains "$out" "1 open task" "disable names the open task"
-  assert_equals "0" "$(c get enabled)" "disabled"
-  assert_present "$CH/config/gitbus" "config is kept while a task is open"
+  assert_equals "false" "$(c get enabled)" "disabled"
+  assert_present "$CH/config/fmbus" "config is kept while a task is open"
   c send --kind task >/dev/null 2>&1 || rc=$?
   expect_code 3 "$rc" "no new task after disable"
   c send --kind steer --re 7f3a >/dev/null || fail "a steer for an open task is still allowed"
@@ -279,8 +279,8 @@ test_disable_keeps_reading_until_open_tasks_end() {
   mv "$REMOTE.away" "$REMOTE"
   # Disabling with no open task removes the config; --abandon forgets open tasks.
   assert_contains "$(c disable)" "config removed" "drained disable removes the file"
-  assert_absent "$CH/config/gitbus" "config removed"
-  c enable --role client --remote "$REMOTE" --pair alpha >/dev/null
+  assert_absent "$CH/config/fmbus" "config removed"
+  c enable --transport git --role client --remote "$REMOTE" --pair alpha >/dev/null
   c send --kind task --id 6e6e >/dev/null
   assert_contains "$(c disable --abandon)" "config removed" "abandon drops the open task"
   assert_equals "" "$(c open-tasks)" "no task after abandon"
@@ -289,21 +289,21 @@ test_disable_keeps_reading_until_open_tasks_end() {
 
 test_reenable_keeps_settings() {
   new_bus reenable
-  c enable --role client --remote "$REMOTE" --pair alpha --ack-limit-minutes 7 >/dev/null
+  c enable --transport git --role client --remote "$REMOTE" --pair alpha --ack-limit-minutes 7 >/dev/null
   c send --kind task --id 7f3a >/dev/null
   c disable >/dev/null
   c enable >/dev/null
-  assert_equals "1" "$(c get enabled)" "re-enabled"
+  assert_equals "true" "$(c get enabled)" "re-enabled"
   assert_equals "7" "$(c get ack_limit_minutes)" "limits survive disable and enable"
   pass "enable with no arguments re-enables and keeps the settings"
 }
 
-test_gitbus_is_not_on_the_inheritance_allowlist() {
+test_fmbus_is_not_on_the_inheritance_allowlist() {
   local list
   list=$(bash -c ". '$ROOT/bin/fm-config-inherit-lib.sh' && printf '%s' \"\$FM_INHERITABLE_CONFIG\"")
   [ -n "$list" ] || fail "could not read the inheritance allowlist"
-  case " $list " in *" gitbus "*) fail "gitbus must not be inheritable" ;; esac
-  pass "config/gitbus is not on the config inheritance allowlist"
+  case " $list " in *" fmbus "*) fail "fmbus must not be inheritable" ;; esac
+  pass "config/fmbus is not on the config inheritance allowlist"
 }
 
 fm_test_run \
@@ -321,4 +321,4 @@ fm_test_run \
   test_open_tasks_tracks_ack_status_and_done \
   test_disable_keeps_reading_until_open_tasks_end \
   test_reenable_keeps_settings \
-  test_gitbus_is_not_on_the_inheritance_allowlist
+  test_fmbus_is_not_on_the_inheritance_allowlist
