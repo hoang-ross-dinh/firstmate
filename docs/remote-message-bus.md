@@ -1,15 +1,39 @@
-# Git message bus
+# Remote message bus
 
-The git message bus connects a client home and a server home that cannot reach each other directly.
-The only channel is a private git repository, the bus remote, that both sides can read and write.
-`bin/fm-gitbus.sh` owns the commands, and its header owns the exact output formats.
-[Configuration](configuration.md#git-message-bus-configgitbus) owns `config/gitbus`.
+The remote message bus connects a client home and a server home that cannot reach each other directly.
+It carries messages only.
+Product code never goes into the bus, and no message holds a credential or token.
+`bin/fm-bus.sh` is the front door and owns the commands, the config, the on and off switch and the limits.
+Its header owns the exact output formats.
+[Configuration](configuration.md#remote-message-bus-configfmbus) owns `config/fmbus`.
 
-The bus carries messages only.
-Product code never goes into the bus repository, and no message holds a credential or token.
-Keep the bus repository private and never mirror it to a public host.
+## Transports
 
-## Protocol
+The `transport` key of `config/fmbus` selects one transport.
+The default is `tailscale`.
+The front door exports each config key to the transport as `FMBUS_<KEY>` and exports `FM_HOME`.
+Both transports accept `send`, `listen`, `serve` and `check`.
+A transport exits with a clear message for a verb it does not support.
+
+- `tailscale` is `bin/bus-transports/tailscale.py`.
+  The client sends each message as an HTTPS POST and the server streams messages back as server-sent events with replay.
+  Both sides use mutual TLS with self-signed certificates.
+  Each side keeps its private key, and only public certificates are copied between the homes.
+  The server binds `127.0.0.1` only and sits behind `tailscale serve --tcp=443`.
+  Never use Funnel and never bind `0.0.0.0` or any public address.
+  `fm-bus.sh certs` creates a key and a certificate and prints only the public certificate path.
+- `git` is `bin/bus-transports/git.sh`.
+  A private git repository, the bus remote, is the only channel.
+  Keep the bus repository private and never mirror it to a public host.
+  The adapter name `git` of the event runner is the monitoring source of this transport.
+  `bin/fm-procevent-git.sh` only forwards to it.
+
+A client and its server must use the same transport.
+`fm-bus.sh status` reports a mismatch.
+A transport cannot change while tasks are open.
+The sections below describe the git protocol, the mode, the duties and the limits.
+
+## Git protocol
 
 A pair is one client home and one server home.
 Each pair has exactly two branches on the bus remote.
@@ -59,15 +83,15 @@ Neither is under `projects/`, and the bus clone is never registered as a project
 
 ## Mode
 
-A home takes part in the bus only when `config/gitbus` exists and declares a role.
+A home takes part in the bus only when `config/fmbus` exists and declares a role.
 Without the file, a home behaves exactly as it does without this feature.
 The role is never inferred from a host name or an environment variable.
-`config/gitbus` is not on the config inheritance allowlist, so it is never copied into another home.
+`config/fmbus` is not on the config inheritance allowlist, so it is never copied into another home.
 Never give the file to a home that does ordinary firstmate repository work.
 
-`fm-gitbus.sh disable` with open tasks keeps the home reading its `out` branch and sends no new task.
+`fm-bus.sh disable` with open tasks keeps the home reading its `out` branch and sends no new task.
 The home stops reading when its last task ends.
-`fm-gitbus.sh disable --abandon` forgets the open tasks and removes the config.
+`fm-bus.sh disable --abandon` forgets the open tasks and removes the config.
 
 ## Client duties
 

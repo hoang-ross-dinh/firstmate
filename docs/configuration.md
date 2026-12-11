@@ -4034,25 +4034,35 @@ Every wait, retry, and removal is printed to stderr, and a successful recovery a
 
 The shared staleness proof lives in `bin/fm-lock-lib.sh`, which both `fm-teardown.sh` and `fm-fleet-sync.sh` use.
 
-## Git message bus (config/gitbus)
+## Remote message bus (config/fmbus)
 
-`config/gitbus` makes a home a client or a server of the git message bus.
-[Git message bus](git-message-bus.md) owns the protocol and the duties of each role.
+`config/fmbus` makes a home a client or a server of the remote message bus.
+[Remote message bus](remote-message-bus.md) owns the transports, the protocol and the duties of each role.
 Without the file, the home does not use the bus.
-Write and change it with `bin/fm-gitbus.sh enable` and `disable`, and read one value with `fm-gitbus.sh get <key>`.
+Write and change it with `bin/fm-bus.sh enable` and `disable`, and read one value with `fm-bus.sh get <key>`.
+A home that still has the old `config/gitbus` file is refused until the file is renamed to `config/fmbus` and holds the line `transport=git`.
 
-The file holds one `key=value` per line, and blank lines and lines that start with `#` are ignored.
+The file holds one `key=value` per line, and the last assignment of a key wins.
+Blank lines and lines that start with `#` are ignored.
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `enabled` | `1` while the home takes part, `0` while it only finishes open tasks | `1` |
+| `transport` | `tailscale` or `git` | `tailscale` |
+| `enabled` | `true` while the home takes part, `false` while it only finishes open tasks | `true` |
 | `role` | `client` or `server`, never inferred | none |
-| `remote` | The bus remote, any git URL, without an embedded password or token | none |
 | `pair` | The pair name of a client | none |
 | `pairs` | A comma-separated list of pair names of a server | none |
-| `ack_limit_minutes` | Minutes a client waits for an ack before it raises a blocker | `15` |
-| `silence_limit_minutes` | Minutes a client waits for a status from a running task before it raises a blocker | `120` |
-| `poll_interval_seconds` | Seconds between polls by the monitoring source | `60` |
+| `ack_limit` | Minutes a client waits for an ack before it raises a blocker | `15` |
+| `silence_limit` | Minutes a client waits for a status from a running task before it raises a blocker | `120` |
+| `remote` | `git` only: the bus remote, any git URL, without an embedded password or token | none |
+| `poll_interval_seconds` | `git` only: seconds between polls by the monitoring source | `60` |
+| `url` | `tailscale` client: the `https://` address of the server, without a login | none |
+| `server_cert`, `client_cert` | Paths of the public certificates of the server and of the client | none |
+| `client_key`, `server_key` | Paths of the private keys, which never leave the machine | none |
+| `client_certs` | `tailscale` server: the client certificate of each pair | none |
+| `listen` | `tailscale` server: `127.0.0.1:<port>`, never another address | `127.0.0.1:8443` |
+| `queue_dir` | `tailscale` client: where unsent messages wait | under `state/fmbus` |
+| `server_transport` | The transport the server uses, so status can report a mismatch | none |
 
 A pair name uses lowercase letters, digits and hyphens.
-`config/gitbus` is not on the config inheritance allowlist, so inheritance never copies it into a secondmate home.
+`config/fmbus` is not on the config inheritance allowlist, so inheritance never copies it into a secondmate home.

@@ -446,7 +446,7 @@
       "audience": "operator-current"
     },
     {
-      "path": "docs/git-message-bus.md",
+      "path": "docs/remote-message-bus.md",
       "audience": "operator-current"
     },
     {

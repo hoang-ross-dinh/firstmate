@@ -310,7 +310,7 @@ write_conf() {  # <enabled true|false> <line>...: the whole file, atomically
   mkdir -p "$CONFIG"
   tmp=$(mktemp "$CONFIG/.fmbus.XXXXXX")
   {
-    echo "# Remote message bus. Written by fm-fmbus.sh enable and disable."
+    echo "# Remote message bus. Written by fm-bus.sh enable and disable."
     echo "enabled=$en"
     for l in "$@"; do printf '%s\n' "$l"; done
   } > "$tmp"

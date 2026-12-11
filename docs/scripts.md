@@ -55,7 +55,9 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-test-isolation-proof.sh` | Concurrent isolation harness and portable candidate set owner |
 | `fm-ensure-agents-md.sh` | Manually initialize project agent-memory files (see the helper's header and help) |
 | `fm-capacity.sh`         | Report of open lanes against the optional `config/lane-capacity` target, or a measured `auto` budget, and host headroom for queued-work dispatch; `--publish` writes this home's `state/lane-capacity.json`, and `--spawn-gate` is the opt-in spawn check |
-| `fm-gitbus.sh`           | Git message bus between a client home and a server home: `enable`, `disable`, `send`, `poll`, `ack`, `open-tasks` and `get` over a private git remote ([protocol](git-message-bus.md)) |
+| `fm-bus.sh`              | Remote message bus front door: `enable`, `disable`, `status`, `certs`, `get`, `send`, `poll`, `ack` and `open-tasks` over the `tailscale` or `git` transport ([protocol](remote-message-bus.md)) |
+| `bus-transports/git.sh`  | The git transport of the bus: `send`, `poll`, `ack`, `open-tasks` and the `procevent` monitoring source over a private git remote |
+| `bus-transports/tailscale.py` | The tailscale transport of the bus: `serve`, `send`, `flush`, `listen`, `check` and `open-tasks` over mutual TLS |
 | `fm-lane-vitals-lib.sh`  | Read-only host vitals and per-lane process attribution behind `fm-capacity.sh`'s auto budget (Linux, macOS, the Windows host from WSL2, and native Windows under Git Bash/MSYS) |
 | `fm-guard.sh`            | Warn on primary-checkout tangles, main-session pending wakes, and unhealthy supervision |
 | `fm-primary-scope-lib.sh` | Shared marker-or-plain-checkout primary-home predicate for tracked hooks             |
@@ -109,7 +111,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-procevent-remote-reply.sh` | Relay the remote-secondmate status stream through non-destructive process-event deltas |
 | `fm-procevent-quota.sh`  | Wake Firstmate when tracked quota drops below a threshold, is exhausted, or cannot be polled |
 | `fm-procevent-when.sh`   | Fire a trust-bound deterministic action at most once when its registered condition holds, then wake with the outcome |
-| `fm-procevent-gitbus.sh` | Wake Firstmate on each new git message bus message and when a sent task gets no ack or no status within its limit |
+| `fm-procevent-git.sh`    | Pointer for the event runner adapter `git`: it forwards to `bus-transports/git.sh procevent`, which wakes Firstmate on each new git bus message and when a sent task gets no ack or no status within its limit |
 | `fm-gate-refuse-lib.sh`  | Shared gate-context lifecycle boundary for real and lab homes                      |
 | `fm-watch-arm.sh`        | Verified home-scoped watcher arm wrapper with loud cycle endings and bounded lifecycle ledger |
 | `fm-codex-stop-park.sh`  | Register native Codex sessions under the [Stop park configuration](configuration.md#codex-native-stop-park-configcodex-stop-park) and park supervision in the asynchronous Stop hook, delivering wakes through the native thread queue |
