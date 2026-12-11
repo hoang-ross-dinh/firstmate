@@ -59,17 +59,17 @@ Each home SHALL keep its handled ids and its last handled commit per branch in i
 - **THEN** both polls print the same unhandled messages
 
 ### Requirement: Declared role, off by default
-A home SHALL take part in the bus only when its `config/gitbus` declares a role.
+A home SHALL take part in the bus only when its `config/fmbus` declares a role.
 The role SHALL never be inferred from a host name or an environment variable, and the file SHALL NOT be on the config inheritance allowlist.
 
 #### Scenario: no config
-- **GIVEN** a home without `config/gitbus`
+- **GIVEN** a home without `config/fmbus`
 - **WHEN** it polls
 - **THEN** nothing is fetched, printed or created
 
 #### Scenario: inheritance
 - **WHEN** inherited config is pushed to a second mate
-- **THEN** `gitbus` is not copied
+- **THEN** `fmbus` is not copied
 
 ### Requirement: Safe disable
 WHEN a client is disabled with open tasks, the client SHALL send no new task and SHALL keep reading its `out` branch until those tasks end.

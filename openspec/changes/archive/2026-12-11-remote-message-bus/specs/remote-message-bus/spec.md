@@ -1,0 +1,120 @@
+## ADDED Requirements
+### Requirement: Transport selection (D17)
+A home SHALL use the transport named in its `config/fmbus`, `tailscale` by default or `git`.
+
+#### Scenario: git transport
+- GIVEN a client with `transport=git`
+- WHEN it sends a task
+- THEN the task goes through the git bus and no HTTPS request is made
+
+### Requirement: Push delivery without long polling (D12, D14)
+WHERE the transport is `tailscale`, the bus SHALL deliver client-to-server messages by one POST each and server-to-client messages over one held-open event stream per pair, and SHALL NOT poll on a timer.
+
+#### Scenario: server reports status
+- GIVEN a client listening on pair `alpha`
+- WHEN the server stores a `status` message for `alpha`
+- THEN the client receives it on its open stream without sending a new request
+
+### Requirement: Delivery only after a durable write (D12)
+The service SHALL acknowledge a message only after the message is appended and flushed to disk, and a sender SHALL treat only that acknowledgement as delivery.
+
+#### Scenario: service down
+- GIVEN the service is not reachable
+- WHEN the client sends message `7f3a`
+- THEN the send reports not delivered
+- AND a later retry sends message `7f3a` again
+
+### Requirement: Idempotent by message id (D12)
+The service SHALL store each message id at most once per queue, and each receiving home SHALL handle each message id at most once.
+
+#### Scenario: duplicate send
+- GIVEN the service holds message `7f3a`
+- WHEN the same message `7f3a` is posted again
+- THEN the service answers success with `duplicate: true`
+- AND the queue holds one copy
+
+### Requirement: Replay after a break (D12)
+WHEN a client reconnects with the last sequence number it saved, the service SHALL send every later message in order before new ones.
+
+#### Scenario: server restart
+- GIVEN the client saved sequence 3 and the queue holds 4 and 5
+- WHEN the server restarts and the client reconnects with sequence 3
+- THEN the client receives 4, then 5
+
+### Requirement: Stream health (D14)
+WHILE a stream is open, the service SHALL send a keepalive every 30 seconds. IF a stream is silent for 90 seconds, THEN the client SHALL reconnect with backoff from 1 to 30 seconds.
+
+#### Scenario: half-open connection
+- GIVEN an open stream whose network path dies without a close
+- WHEN 90 seconds pass with no bytes
+- THEN the client closes the stream and reconnects
+
+### Requirement: Mutual TLS, no shared secret (auth revision)
+The service SHALL accept only clients whose certificate it trusts for the requested pair, and no private key SHALL leave the machine that made it.
+
+#### Scenario: wrong pair
+- GIVEN a client certificate trusted for pair `alpha`
+- WHEN it posts to pair `beta`
+- THEN the service answers 403 and stores nothing
+
+### Requirement: Standard library only (D15, D16)
+The bus SHALL be written in Python and SHALL import only the standard library.
+
+#### Scenario: fresh machine
+- GIVEN a machine with only python3 installed
+- WHEN the bus runs
+- THEN no package install is needed
+
+### Requirement: Declared role, off by default (D9)
+A home SHALL take part in the bus only when its `config/fmbus` declares a role. The role SHALL never be inferred, and the file SHALL never be inherited.
+
+#### Scenario: no config
+- GIVEN a home without `config/fmbus`
+- WHEN a ship task is dispatched
+- THEN it runs on the home's local workers
+
+#### Scenario: inheritance
+- GIVEN a main home with `config/fmbus`
+- WHEN inherited config is pushed to a second mate
+- THEN `fmbus` is not copied
+
+### Requirement: Client routes ship work only (D9)
+WHILE a client role is enabled, the client SHALL send every ship task to the server and SHALL keep other kinds of work local, unless the operator overrides one task.
+
+#### Scenario: scout task
+- GIVEN an enabled client
+- WHEN a scout task is created
+- THEN it runs locally and nothing is sent
+
+### Requirement: Safe disable (D9)
+WHEN a client is disabled with open server tasks, the client SHALL send no new task and SHALL keep listening until those tasks end.
+
+#### Scenario: disable mid-task
+- GIVEN an open task `7f3a` on the server
+- WHEN the client is disabled
+- THEN a later `done 7f3a` is still handled
+
+### Requirement: Silence becomes a blocker (D3)
+IF a sent task gets no ack within the ack limit, or a running task sends no status within the silence limit, THEN the client SHALL raise a normal blocker. Both limits SHALL be set in `config/fmbus`.
+
+#### Scenario: no ack
+- GIVEN an ack limit of 15 minutes
+- WHEN 15 minutes pass after a send without an ack
+- THEN the client records a blocker for that task
+
+### Requirement: Server reports only through the bus (D7)
+The server SHALL report task outcomes, questions and its own problems only as bus messages. A problem that is not tied to a task SHALL go to every active pair.
+
+#### Scenario: expired login
+- GIVEN active pairs `alpha` and `beta`
+- WHEN the server finds its agent login expired
+- THEN a `blocked` message is stored for `alpha` and for `beta`
+
+### Requirement: Server never merges (D3, D6)
+The server SHALL open product changes as draft review requests and SHALL never mark one ready or merge it.
+
+#### Scenario: task done
+- GIVEN a finished task
+- WHEN the server reports `done`
+- THEN the message carries a draft review request URL
+- AND that request is still a draft

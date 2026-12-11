@@ -1314,6 +1314,22 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "openspec/changes/archive/2026-12-11-remote-message-bus/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-11-remote-message-bus/specs/remote-message-bus/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-11-remote-message-bus/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/remote-message-bus/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "openspec/specs/git-message-bus/spec.md",
       "audience": "maintainer-architecture"
     },
