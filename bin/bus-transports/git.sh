@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # bus-transports/git.sh - the git message bus transport: a private git repository as the only
 # channel between a client home and a server home that cannot reach each other
-# directly. docs/git-message-bus.md owns the protocol and the operator and
+# directly. docs/remote-message-bus.md owns the protocol and the operator and
 # agent duties; docs/configuration.md "Remote message bus" owns config/fmbus.
 #
 # Usage:
