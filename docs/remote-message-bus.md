@@ -5,6 +5,7 @@ It carries messages only.
 Product code never goes into the bus, and no message holds a credential or token.
 `bin/fm-bus.sh` is the front door and owns the commands, the config, the on and off switch and the limits.
 Its header owns the exact output formats.
+[Remote message bus setup](remote-message-bus-setup.md) is the step-by-step guide to set up each transport.
 [Configuration](configuration.md#remote-message-bus-configfmbus) owns `config/fmbus`.
 
 ## Transports

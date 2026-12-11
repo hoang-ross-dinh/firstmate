@@ -450,6 +450,10 @@
       "audience": "operator-current"
     },
     {
+      "path": "docs/remote-message-bus-setup.md",
+      "audience": "operator-current"
+    },
+    {
       "path": "docs/herdr-backend.md",
       "audience": "operator-current"
     },
