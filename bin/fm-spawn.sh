@@ -7964,7 +7964,7 @@ CLAUDE_SESSION_FLAG=
 CLAUDE_ROOT=
 [ "$HARNESS" != claude ] || CLAUDE_ROOT=$(fm_relaunch_claude_root "$([ -n "$WORKER_ACCOUNT" ] && echo 1 || echo 0)" "$WORKER_ACCOUNT_ROOT")
 if [ "$RELAUNCH" -eq 1 ] && [ "$FRESH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$RAW_LAUNCH" = 0 ]; then
-  if ! fm_relaunch_conversation_check "$RELAUNCH_PRIOR_HARNESS" "$HARNESS" "$(fm_meta_get "$RELAUNCH_META" claude_session)" \
+  if ! fm_relaunch_conversation_check "$RELAUNCH_PRIOR_HARNESS" "$HARNESS" "$(fm_relaunch_recorded_session "$RELAUNCH_META")" \
     "$(fm_meta_get "$RELAUNCH_META" spawn_gen)" "$WT" "$CLAUDE_ROOT" "$(fm_relaunch_runtime_session_ref "$HARNESS" "$BACKEND" "$T")"; then
     fm_relaunch_conversation_decision "$ID" "$WT" "$FM_RELAUNCH_CONV_WHY" "bin/fm-control.sh $ID relaunch --fresh --note '<what happened>'" >&2
     exit "$FM_RELAUNCH_REFUSED_EXIT"
@@ -8248,6 +8248,9 @@ CLAUDE_RESUME_ARGS=
 if [ "$RELAUNCH" -eq 1 ]; then
   CLAUDE_RESUME_ARGS=$(relaunch_claude_resume_args "$HARNESS" "$BACKEND" "$RELAUNCH_PRIOR_HARNESS" "$RELAUNCH_PRIOR_CLAUDE_SESSION") || CLAUDE_RESUME_ARGS=
 fi
+# Rex resume already put its own --resume on the line, and a second one would
+# make Claude reject the launch, so the general session flag stands down.
+[ -z "$CLAUDE_RESUME_ARGS" ] || CLAUDE_SESSION_FLAG=
 LAUNCH=${LAUNCH//__CLAUDERESUME__/$CLAUDE_RESUME_ARGS}
 LAUNCH=${LAUNCH//__CLAUDEPERMFLAG__/$CLAUDE_PERM_FLAG}
 LAUNCH=${LAUNCH//__CLAUDESESSION__/$CLAUDE_SESSION_FLAG}

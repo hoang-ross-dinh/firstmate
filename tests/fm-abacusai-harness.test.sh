@@ -458,7 +458,7 @@ relaunch() {  # <id> <submit:0|1>
   [ "$2" = 0 ] || : > "$pane/submit"
   FM_FAKE_ABACUS_DIR="$pane" FM_FAKE_LAUNCH_LOG="$case_dir/$1.relaunch" FM_FAKE_ENTER_LOG="$pane/relaunch-enters" \
     FM_ABACUSAI_READY_POLLS=4 FM_ABACUSAI_POLL_INTERVAL=0 \
-    fm_test_run_spawn "$home" "$case_dir/wt-$1" "$fakebin" "$1" --relaunch
+    fm_test_run_spawn "$home" "$case_dir/wt-$1" "$fakebin" "$1" --relaunch --fresh
 }
 gen_before=$(sed -n 's/^busy_gen=//p' "$home/state/ab-ok.meta")
 if ! out=$(relaunch ab-ok 1 2>&1); then fail "abacusai relaunch failed: $out"; fi

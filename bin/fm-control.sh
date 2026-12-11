@@ -1259,7 +1259,7 @@ resolve_relaunch_profile() {
   if [ "$KIND" != secondmate ] && [ "$FRESH" = 0 ]; then
     local claude_root
     claude_root=$(fm_relaunch_claude_root "$([ -n "$account_selection" ] && echo 1 || echo 0)" "$account_root")
-    if ! fm_relaunch_conversation_check "$PRIOR_HARNESS" "$TARGET_HARNESS" "$(fm_meta_get "$META" claude_session)" \
+    if ! fm_relaunch_conversation_check "$PRIOR_HARNESS" "$TARGET_HARNESS" "$(fm_relaunch_recorded_session "$META")" \
       "$(fm_meta_get "$META" spawn_gen)" "$WT" "$claude_root" "$(fm_relaunch_runtime_session_ref "$TARGET_HARNESS" "$BACKEND" "$T")"; then
       fm_relaunch_conversation_decision "$ID" "$WT" "$FM_RELAUNCH_CONV_WHY" "bin/fm-control.sh $ID relaunch --fresh --note '<what happened>'" >&2
       exit "$FM_RELAUNCH_REFUSED_EXIT"

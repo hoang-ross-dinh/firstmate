@@ -110,6 +110,18 @@ fm_relaunch_runtime_session_ref() {
   printf '%s\t%s\n' "$flag" "$ref"
 }
 
+# fm_relaunch_recorded_session <meta-file>: the Claude conversation id a task
+# record holds. claude_session= is written by every Claude launch;
+# claude_session_id= is written only by a Rex launch that opted in to resume
+# (config/rex-claude-resume). Either names one specific conversation, so the gate
+# accepts both rather than refusing a Rex worker whose id sits under the Rex name.
+fm_relaunch_recorded_session() {
+  local id
+  id=$(fm_meta_get "$1" claude_session)
+  [ -n "$id" ] || id=$(fm_meta_get "$1" claude_session_id)
+  printf '%s' "$id"
+}
+
 # fm_relaunch_conversation_check <prior-harness> <target-harness> <recorded-id>
 #   <spawn-gen> <worktree> <claude-root> <runtime-ref>
 # Returns 0 when a conversation can be resumed. For Claude it sets

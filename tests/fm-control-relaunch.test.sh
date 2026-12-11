@@ -3313,7 +3313,7 @@ test_rex_pi_to_claude_relaunch_does_not_resume_an_old_claude_session() {
   local dir out rc=0 launched
   command -v jq >/dev/null 2>&1 || { echo "skip - rex relaunch needs jq"; return 0; }
   dir=$(rex_claude_case rex-pi-claude rx2 pi "$REX_CLAUDE_SESSION" yes "$REX_CLAUDE_LIVE_SESSION")
-  out=$(run_rex_spawn "$dir" rx2 --relaunch --harness claude) || rc=$?
+  out=$(run_rex_spawn "$dir" rx2 --relaunch --fresh --harness claude) || rc=$?
   expect_code 0 "$rc" "a pi to claude Rex relaunch should succeed"$'\n'"$out"$'\n'"$(cat "$dir/rex/fake/log")"
   launched=$(cat "$dir/rex/fake/launched")
   assert_contains "$launched" "claude --dangerously-skip-permissions" "the replacement claude must launch"
@@ -3326,7 +3326,7 @@ test_rex_claude_relaunch_without_a_live_session_file_drops_the_old_id() {
   local dir out rc=0
   command -v jq >/dev/null 2>&1 || { echo "skip - rex relaunch needs jq"; return 0; }
   dir=$(rex_claude_case rex-no-record rx3 claude "$REX_CLAUDE_SESSION" yes -)
-  out=$(run_rex_spawn "$dir" rx3 --relaunch --harness claude) || rc=$?
+  out=$(run_rex_spawn "$dir" rx3 --relaunch --fresh --harness claude) || rc=$?
   expect_code 0 "$rc" "a Rex claude relaunch should succeed without a session file"$'\n'"$out"$'\n'"$(cat "$dir/rex/fake/log")"
   [ -z "$(meta_field "$dir" rx3 claude_session_id)" ] \
     || fail "a relaunch whose record step finds no session must not keep the old id, got '$(meta_field "$dir" rx3 claude_session_id)'"
@@ -3339,7 +3339,7 @@ test_rex_claude_resume_is_off_unless_the_home_opts_in() {
   for key in absent off; do
     rc=0
     dir=$(REX_CLAUDE_RESUME_KEY=$key rex_claude_case "rex-optout-$key" "rx4$key" claude "$REX_CLAUDE_SESSION" yes "$REX_CLAUDE_LIVE_SESSION")
-    out=$(run_rex_spawn "$dir" "rx4$key" --relaunch --harness claude) || rc=$?
+    out=$(run_rex_spawn "$dir" "rx4$key" --relaunch --fresh --harness claude) || rc=$?
     expect_code 0 "$rc" "a Rex claude relaunch should succeed with the key $key"$'\n'"$out"
     assert_not_contains "$out" "rex-claude-resume" "with the key $key the opt-in read must print nothing"
     launched=$(cat "$dir/rex/fake/launched")
