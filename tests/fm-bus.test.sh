@@ -149,7 +149,8 @@ test_status_reports_mismatch_listener_and_ping() {
   t enable --role client --pair alpha --url https://box.example.invalid --server-cert a --client-cert b --client-key c --server-transport git >/dev/null
   assert_contains "$(t status)" "problem: transport mismatch: this client uses tailscale and its server uses git" "M-11 mismatch"
   # A running listener is found by its command line, scoped to this home.
-  printf '#!/usr/bin/env bash\nsleep 20\n' > "$TD/tailscale_stub.py"; chmod +x "$TD/tailscale_stub.py"
+  # Only the listen verb stays up; status also runs open-tasks and check against this stub.
+  printf '#!/usr/bin/env bash\n[ "$1" = listen ] && sleep 20\nexit 0\n' > "$TD/tailscale_stub.py"; chmod +x "$TD/tailscale_stub.py"
   "$TD/tailscale_stub.py" listen --home "$TH" & local lp=$!
   sleep 1
   out=$(FM_BUS_TAILSCALE="$TD/tailscale_stub.py" FM_HOME="$TH" "$GB" status)
