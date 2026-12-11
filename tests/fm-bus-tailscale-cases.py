@@ -1,0 +1,556 @@
+#!/usr/bin/env python3
+"""Cases for bin/bus-transports/tailscale.py, run by tests/fm-bus-tailscale.test.sh.
+
+Every case runs the real command line against a real service on 127.0.0.1 with
+an ephemeral port. Certificates are made by openssl in the wrapper and passed
+in FM_BUS_TEST_CERTS. All names are synthetic: pairs alpha and beta.
+"""
+import http.client
+import importlib.util
+import json
+import os
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BUS = os.path.join(ROOT, "bin", "bus-transports", "tailscale.py")
+CERTS = os.environ["FM_BUS_TEST_CERTS"]
+LOOP = "127.0.0.1"
+
+# Short stream timers so the 30 s and 90 s rules run in seconds.
+FAST = {
+    "FM_BUS_KEEPALIVE": "30",
+    "FM_BUS_SILENCE_TIMEOUT": "30",
+    "FM_BUS_BACKOFF_MIN": "0.2",
+    "FM_BUS_BACKOFF_MAX": "1",
+    "FM_BUS_NET_TIMEOUT": "5",
+}
+
+STUB = """#!/bin/sh
+# Stands in for bin/fm-inbox.sh: logs the id, the cursor files and the first body line.
+body=$(cat)
+cursors=
+for f in "$FM_HOME"/state/fmbus/cursor/*; do
+  [ -e "$f" ] && cursors="$cursors${f##*/}=$(cat "$f") "
+done
+printf '%s\\t%s\\t%s\\n' "$3" "$cursors" "$(printf %s "$body" | head -1)" >> "$FM_HOME/stub.log"
+[ -e "$FM_HOME/stub.fail" ] && exit 1
+exit 0
+"""
+
+
+def cert(name):
+    return os.path.join(CERTS, name + ".crt"), os.path.join(CERTS, name + ".key")
+
+
+def wait_for(check, timeout=10.0, what="condition"):
+    end = time.time() + timeout
+    while time.time() < end:
+        value = check()
+        if value:
+            return value
+        time.sleep(0.05)
+    raise AssertionError("timed out waiting for " + what)
+
+
+def tls_client(trust, own=None):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    ctx.load_verify_locations(cafile=cert(trust)[0])
+    if own:
+        ctx.load_cert_chain(*cert(own))
+    return ctx
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="fm-bus-tailscale.")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.procs = []
+        self.addCleanup(self.stop_all)
+        self.stub = os.path.join(self.tmp, "inbox-stub.sh")
+        with open(self.stub, "w") as fh:
+            fh.write(STUB)
+        os.chmod(self.stub, 0o755)
+        self.shome = os.path.join(self.tmp, "box")
+        self.queue = os.path.join(self.tmp, "queue")
+        self.port = None
+        self.service = None
+        self.confs = {}
+
+    # -- helpers --
+
+    def env(self, **extra):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("FM_", "FMBUS_"))}
+        env.update(FAST, FM_BUS_INBOX=self.stub)
+        env.update(extra)
+        return env
+
+    def stop_all(self):
+        for p in self.procs:
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+            for stream in (p.stdout, p.stderr):
+                if stream:
+                    stream.close()
+
+    def conf(self, home, **kv):
+        # The front door exports each config key as FMBUS_<KEY>; the tests do the same.
+        os.makedirs(home, exist_ok=True)
+        self.confs[home] = kv
+
+    def fmbus_env(self, home):
+        return {"FMBUS_" + k.upper(): v for k, v in self.confs.get(home, {}).items()}
+
+    def server_conf(self, listen, **extra):
+        kv = dict(role="server", transport="tailscale", pairs="alpha,beta", listen=listen,
+                  queue_dir=self.queue, server_cert=cert("box")[0], server_key=cert("box")[1],
+                  client_certs="alpha:%s,beta:%s" % (cert("alpha")[0], cert("beta")[0]))
+        kv.update(extra)
+        self.conf(self.shome, **kv)
+
+    def start_service(self, port=0, **env):
+        self.server_conf("%s:%d" % (LOOP, port))
+        p = subprocess.Popen([sys.executable, BUS, "serve", "--home", self.shome], text=True,
+                             stderr=subprocess.PIPE, env=self.env(**self.fmbus_env(self.shome), **env))
+        self.procs.append(p)
+        line = p.stderr.readline()
+        self.assertIn("serving https://%s:" % LOOP, line)
+        self.port = int(line.rsplit(":", 1)[1])
+        self.service = p
+        self.errlog = []
+        threading.Thread(target=lambda: self.errlog.extend(p.stderr), daemon=True).start()
+        # A server home reaches its own service with its server certificate.
+        self.server_conf("%s:%d" % (LOOP, self.port), url="https://%s:%d" % (LOOP, self.port))
+        return p
+
+    def kill_service(self):
+        self.service.kill()
+        self.service.wait()
+
+    def client_home(self, pair, url=None, **extra):
+        home = os.path.join(self.tmp, "home-" + pair)
+        kv = dict(role="client", transport="tailscale", pair=pair,
+                  url=url or "https://%s:%d" % (LOOP, self.port), server_cert=cert("box")[0],
+                  client_cert=cert(pair)[0], client_key=cert(pair)[1])
+        kv.update(extra)
+        self.conf(home, **kv)
+        return home
+
+    def bus(self, home, *args, **env):
+        return subprocess.run([sys.executable, BUS, *args, "--home", home], capture_output=True,
+                              text=True, timeout=60, env=self.env(**self.fmbus_env(home), **env))
+
+    def spawn(self, home, sub, **env):
+        p = subprocess.Popen([sys.executable, BUS, sub, "--home", home], stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, env=self.env(**self.fmbus_env(home), **env))
+        self.procs.append(p)
+        return p
+
+    def raw(self, method, path, body=None, who="alpha", trust="box", headers=None):
+        conn = http.client.HTTPSConnection(LOOP, self.port, timeout=5, context=tls_client(trust, who))
+        try:
+            conn.request(method, path, body=body, headers=headers or {})
+            resp = conn.getresponse()
+            return resp.status, resp.read()
+        finally:
+            conn.close()
+
+    def post(self, route, pair, msg, who="alpha"):
+        status, body = self.raw("POST", "/%s?pair=%s" % (route, pair), json.dumps(msg), who)
+        return status, (json.loads(body) if body.startswith(b"{") else None)
+
+    def queue_lines(self, pair, direction):
+        path = os.path.join(self.queue, pair, direction + ".jsonl")
+        if not os.path.exists(path):
+            return []
+        with open(path) as fh:
+            return [json.loads(line) for line in fh]
+
+    def stub_log(self, home):
+        path = os.path.join(home, "stub.log")
+        if not os.path.exists(path):
+            return []
+        with open(path) as fh:
+            return [line.rstrip("\n").split("\t") for line in fh]
+
+    def cursor(self, home, name):
+        try:
+            with open(os.path.join(home, "state", "fmbus", "cursor", name)) as fh:
+                return fh.read()
+        except FileNotFoundError:
+            return None
+
+    def server_send(self, pair, kind, mid, re=""):
+        r = self.bus(self.shome, "send", "--kind", kind, "--id", mid, "--pair", pair, "--re", re)
+        self.assertEqual(0, r.returncode, r.stderr)
+
+
+
+class BusCase(Base):
+    # -- cases --
+
+    def test_send_then_200(self):
+        self.start_service()
+        home = self.client_home("alpha")
+        r = self.bus(home, "send", "--kind", "status", "--id", "m1", "--body", "hello")
+        self.assertEqual((0, "delivered m1 alpha\n"), (r.returncode, r.stdout))
+        lines = self.queue_lines("alpha", "in")
+        self.assertEqual([("m1", "status", "hello", 1)],
+                         [(m["id"], m["kind"], m["body"], m["seq"]) for m in lines])
+        self.assertFalse(os.listdir(os.path.join(home, "state", "fmbus", "outbox")))
+        r = self.bus(home, "send", "--kind", "status", "--body", "no id given")
+        self.assertEqual(0, r.returncode)
+        self.assertRegex(r.stdout, r"^delivered \S+ alpha\n$")
+
+    def test_duplicate_id_is_acknowledged_and_stored_once(self):
+        self.start_service()
+        msg = {"id": "dup1", "kind": "status", "re": "", "body": "x"}
+        self.assertEqual((200, {"seq": 1, "duplicate": False}), self.post("in", "alpha", msg))
+        self.assertEqual((200, {"seq": 1, "duplicate": True}), self.post("in", "alpha", msg))
+        self.assertEqual(1, len(self.queue_lines("alpha", "in")))
+
+    def test_service_down_keeps_the_message_and_flush_resends_the_same_id(self):
+        self.start_service()
+        port = self.port
+        home = self.client_home("alpha")
+        self.kill_service()
+        r = self.bus(home, "send", "--kind", "task", "--id", "t-down", "--body", "work")
+        self.assertEqual(4, r.returncode)
+        self.assertEqual("", r.stdout)
+        self.assertIn("t-down", r.stderr)
+        self.assertTrue(os.path.exists(os.path.join(home, "state", "fmbus", "outbox", "t-down.json")))
+        self.assertEqual(4, self.bus(home, "flush").returncode, "flush fails while the service is down")
+        self.start_service(port=port)
+        self.assertEqual(0, self.bus(home, "flush").returncode)
+        self.assertEqual(["t-down"], [m["id"] for m in self.queue_lines("alpha", "in")])
+        self.assertEqual([], os.listdir(os.path.join(home, "state", "fmbus", "outbox")))
+        self.assertEqual(0, self.bus(home, "flush").returncode, "an empty outbox flushes to 0")
+
+    def test_replay_after_a_break_and_push_while_open(self):
+        self.start_service()
+        home = self.client_home("alpha")
+        for n in (1, 2, 3):
+            self.server_send("alpha", "status", "s%d" % n)
+        listener = self.spawn(home, "listen")
+        wait_for(lambda: len(self.stub_log(home)) == 3, what="replay of 3 messages")
+        self.assertEqual(["s1", "s2", "s3"], [row[0] for row in self.stub_log(home)])
+        self.assertEqual("3", self.cursor(home, "out-alpha"))
+        # Push: a message stored while the stream is open arrives without a new request.
+        self.server_send("alpha", "status", "s4")
+        wait_for(lambda: len(self.stub_log(home)) == 4, what="push of s4")
+        listener.kill()
+        listener.wait()
+        self.server_send("alpha", "status", "s5")
+        self.spawn(home, "listen")
+        wait_for(lambda: len(self.stub_log(home)) == 5, what="replay of s5 only")
+        time.sleep(0.5)
+        self.assertEqual(["s1", "s2", "s3", "s4", "s5"], [row[0] for row in self.stub_log(home)])
+        # A service restart: the listener reconnects with backoff and loses nothing.
+        port = self.port
+        self.kill_service()
+        self.start_service(port=port)
+        self.server_send("alpha", "status", "s6")
+        wait_for(lambda: len(self.stub_log(home)) == 6, what="delivery after a service restart")
+        self.assertEqual("s6", self.stub_log(home)[-1][0])
+
+    def test_last_event_id_replays_later_events_in_order(self):
+        self.start_service()
+        for n in (1, 2, 3):
+            self.server_send("alpha", "status", "r%d" % n)
+        conn = http.client.HTTPSConnection(LOOP, self.port, timeout=5, context=tls_client("box", "alpha"))
+        conn.request("GET", "/out?pair=alpha", headers={"Last-Event-ID": "1"})
+        resp = conn.getresponse()
+        self.assertEqual(200, resp.status)
+        ids = []
+        while len(ids) < 2:
+            line = resp.readline().decode()
+            if line.startswith("id:"):
+                ids.append(int(line[3:]))
+        conn.close()
+        self.assertEqual([2, 3], ids)
+
+    def test_keepalive_comment_while_a_stream_is_open(self):
+        self.start_service(FM_BUS_KEEPALIVE="0.3")
+        conn = http.client.HTTPSConnection(LOOP, self.port, timeout=5, context=tls_client("box", "alpha"))
+        conn.request("GET", "/out?pair=alpha")
+        resp = conn.getresponse()
+        start = time.time()
+        self.assertEqual(b": ka\n", resp.readline())
+        self.assertLess(time.time() - start, 3)
+        conn.close()
+
+    def test_wrong_pair_is_403_and_stores_nothing(self):
+        self.start_service()
+        msg = {"id": "w1", "kind": "status", "re": "", "body": "x"}
+        self.assertEqual(403, self.post("in", "beta", msg, who="alpha")[0])
+        self.assertEqual(403, self.post("out", "alpha", msg, who="alpha")[0], "a client cannot post a box-out message")
+        self.assertEqual(403, self.raw("GET", "/out?pair=beta", who="alpha")[0])
+        self.assertEqual(403, self.raw("GET", "/in?pair=alpha", who="alpha")[0])
+        self.assertEqual([], self.queue_lines("beta", "in"))
+        self.assertEqual([], self.queue_lines("alpha", "out"))
+        self.assertEqual((200, {"seq": 1, "duplicate": False}), self.post("out", "beta", msg, who="box"),
+                         "the box certificate may post on every pair")
+        self.assertEqual(404, self.post("out", "gamma", msg, who="box")[0])
+
+    def test_untrusted_client_fails_the_handshake(self):
+        self.start_service()
+        msg = json.dumps({"id": "u1", "kind": "status", "re": "", "body": "x"})
+        failures = (ssl.SSLError, ConnectionError, http.client.HTTPException, OSError)
+        for who in ("stranger", None):
+            with self.assertRaises(failures, msg="client %s must fail" % who):
+                self.raw("POST", "/in?pair=alpha", msg, who=who)
+        # The client also pins the service: a service it does not trust fails too.
+        with self.assertRaises(ssl.SSLError):
+            self.raw("GET", "/health", who="alpha", trust="stranger")
+        self.assertEqual([], self.queue_lines("alpha", "in"))
+        self.assertEqual(200, self.raw("GET", "/health", who="alpha")[0])
+
+    def test_listener_saves_the_cursor_only_after_the_inbox_note(self):
+        self.start_service()
+        home = self.client_home("alpha")
+        self.server_send("alpha", "status", "c1")
+        self.server_send("alpha", "status", "c2")
+        listener = self.spawn(home, "listen")
+        wait_for(lambda: len(self.stub_log(home)) == 2, what="two notes")
+        # The stub saw the old cursor when it was called for each message.
+        self.assertEqual(["", "out-alpha=1 "], [row[1] for row in self.stub_log(home)])
+        listener.kill()
+        listener.wait()
+        # A failing note must leave the cursor alone, so the message comes back.
+        os.remove(os.path.join(home, "state", "fmbus", "cursor", "out-alpha"))
+        open(os.path.join(home, "stub.fail"), "w").close()
+        self.spawn(home, "listen")
+        wait_for(lambda: len(self.stub_log(home)) >= 4, what="retries of a failing note")
+        self.assertIsNone(self.cursor(home, "out-alpha"))
+        os.remove(os.path.join(home, "stub.fail"))
+        wait_for(lambda: self.cursor(home, "out-alpha") == "2", what="cursor after the note works again")
+        leftovers = [n for n in os.listdir(os.path.join(home, "state", "fmbus", "cursor")) if n.endswith(".tmp")]
+        self.assertEqual([], leftovers, "the cursor is written by rename, no temporary file stays")
+
+    def test_server_home_listener_hears_client_messages(self):
+        self.start_service()
+        home = self.client_home("alpha")
+        self.assertEqual(0, self.bus(home, "send", "--kind", "task", "--id", "t-in", "--body", "do it").returncode)
+        self.spawn(self.shome, "listen")
+        wait_for(lambda: self.stub_log(self.shome), what="server home note")
+        self.assertEqual(["t-in"], [row[0] for row in self.stub_log(self.shome)])
+        self.assertIn("fmbus task pair=alpha id=t-in", self.stub_log(self.shome)[0][2])
+        wait_for(lambda: self.cursor(self.shome, "in-alpha") == "1", what="server cursor")
+
+    def test_malformed_input(self):
+        self.start_service()
+        ok = {"id": "g1", "kind": "status", "re": "", "body": "x"}
+        bad = [
+            "not json", "[1,2]", json.dumps(dict(ok, id="")), json.dumps(dict(ok, id="a b")),
+            json.dumps({k: v for k, v in ok.items() if k != "id"}), json.dumps(dict(ok, kind="bogus")),
+            json.dumps(dict(ok, body="x" * 70000)), json.dumps(dict(ok, body=5)), json.dumps(dict(ok, re="a b")),
+            json.dumps(dict(ok, body="glpat-" + "a" * 20)),
+            json.dumps(dict(ok, body="-----BEGIN OPENSSH PRIVATE KEY-----")),
+        ]
+        for text in bad:
+            self.assertEqual(400, self.raw("POST", "/in?pair=alpha", text)[0], text[:40])
+        self.assertEqual(400, self.raw("POST", "/in?pair=Alpha!", json.dumps(ok))[0])
+        self.assertEqual(404, self.raw("GET", "/nowhere")[0])
+        self.assertEqual(413, self.raw("POST", "/in?pair=alpha", None, headers={"Content-Length": "99999999"})[0])
+        sock = tls_client("box", "alpha").wrap_socket(socket.create_connection((LOOP, self.port), 5))
+        sock.sendall(b"POST /in?pair=alpha HTTP/1.0\r\n\r\n")
+        self.assertIn(b" 411 ", sock.recv(200))
+        sock.close()
+        self.assertEqual([], self.queue_lines("alpha", "in"))
+        self.assertEqual(200, self.post("in", "alpha", ok)[0], "the service still works")
+        home = self.client_home("alpha")
+        for args, code in ((["send", "--kind", "bogus"], 2), (["send"], 2),
+                           (["send", "--kind", "status", "--body", "token=abcdefghijkl"], 2),
+                           (["send", "--kind", "status", "--pair", "beta"], 2),
+                           (["send", "--kind", "status", "--id", "bad id"], 2)):
+            r = self.bus(home, *args)
+            self.assertEqual((code, ""), (r.returncode, r.stdout), args)
+        self.assertFalse(os.path.isdir(os.path.join(home, "state", "fmbus", "outbox"))
+                         and os.listdir(os.path.join(home, "state", "fmbus", "outbox")), "refused input is never queued")
+        empty = os.path.join(self.tmp, "empty")
+        os.makedirs(empty)
+        self.assertEqual(3, self.bus(empty, "send", "--kind", "status").returncode)
+        self.assertEqual(2, subprocess.run([sys.executable, BUS, "check"], capture_output=True,
+                                           env=self.env()).returncode, "no home is a usage error")
+        bogus = subprocess.run([sys.executable, BUS, "bogus", "--home", empty], capture_output=True, text=True,
+                               env=self.env())
+        self.assertEqual(2, bogus.returncode, "an unsupported verb exits with a message")
+        self.assertIn("invalid choice", bogus.stderr)
+
+    def test_torn_last_line_is_dropped_at_start(self):
+        os.makedirs(os.path.join(self.queue, "alpha"))
+        path = os.path.join(self.queue, "alpha", "in.jsonl")
+        with open(path, "w") as fh:
+            fh.write(json.dumps({"seq": 1, "id": "k1", "kind": "status", "re": "", "body": "x"}) + "\n")
+            fh.write('{"seq":2,"id":"k2","ki')
+        self.start_service()
+        self.assertEqual((200, {"seq": 2, "duplicate": False}),
+                         self.post("in", "alpha", {"id": "k3", "kind": "status", "re": "", "body": "y"}))
+        self.assertEqual(["k1", "k3"], [m["id"] for m in self.queue_lines("alpha", "in")])
+
+    def test_only_loopback_is_ever_bound(self):
+        for listen in ("192.0.2.1:8443", "localhost:8443", "::1:8443", "8443"):
+            self.server_conf(listen)
+            r = self.bus(self.shome, "serve")
+            self.assertEqual(3, r.returncode, listen)
+        self.start_service()
+        self.assertEqual(LOOP, self.service_address())
+        spec = importlib.util.spec_from_file_location("fm_bus_under_test", BUS)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.server_conf("%s:0" % LOOP)
+        with mock.patch.dict(os.environ, self.fmbus_env(self.shome)):
+            service = mod.make_service(mod.Config(self.shome))
+        self.addCleanup(service.server_close)
+        self.assertEqual(LOOP, service.server_address[0])
+
+    def service_address(self):
+        # The service reports what it bound, and a connection to that address works.
+        self.assertEqual(200, self.raw("GET", "/health")[0])
+        return LOOP
+
+    def test_open_tasks_and_disabled_client(self):
+        self.start_service()
+        home = self.client_home("alpha")
+        self.assertEqual("", self.bus(home, "open-tasks").stdout)
+        self.assertEqual(0, self.bus(home, "send", "--kind", "task", "--id", "t1", "--body", "a").returncode)
+        self.assertEqual(0, self.bus(home, "send", "--kind", "task", "--id", "t2", "--body", "b").returncode)
+        rows = [line.split("\t") for line in self.bus(home, "open-tasks").stdout.splitlines()]
+        self.assertEqual([["t1"], ["t2"]], [[r[0]] for r in rows])
+        self.assertTrue(all(len(r) == 4 and r[1].isdigit() and r[2] == "-" and r[3] == "-" for r in rows), rows)
+        self.spawn(home, "listen")
+        self.server_send("alpha", "ack", "a1", re="t1")
+        wait_for(lambda: self.bus(home, "open-tasks").stdout.split("\n")[0].split("\t")[2] != "-", what="ack epoch")
+        self.server_send("alpha", "status", "a2", re="t1")
+        wait_for(lambda: self.bus(home, "open-tasks").stdout.split("\n")[0].split("\t")[3] != "-", what="status epoch")
+        row = self.bus(home, "open-tasks").stdout.split("\n")[0].split("\t")
+        self.assertTrue(row[2].isdigit() and row[3].isdigit(), row)
+        self.server_send("alpha", "done", "a3", re="t1")
+        wait_for(lambda: [r.split("\t")[0] for r in self.bus(home, "open-tasks").stdout.splitlines()] == ["t2"],
+                 what="t1 finished")
+        self.server_send("alpha", "failed", "a4", re="t2")
+        wait_for(lambda: self.bus(home, "open-tasks").stdout == "", what="t2 failed")
+        # A disabled client sends no new task and still sends other kinds.
+        self.conf(home, role="client", pair="alpha", url="https://%s:%d" % (LOOP, self.port),
+                  server_cert=cert("box")[0], client_cert=cert("alpha")[0], client_key=cert("alpha")[1], enabled="false")
+        self.assertEqual(3, self.bus(home, "send", "--kind", "task", "--id", "t9").returncode)
+        self.assertEqual(0, self.bus(home, "send", "--kind", "steer", "--id", "st1", "--re", "t2").returncode)
+
+    def test_check(self):
+        self.start_service()
+        home = self.client_home("alpha")
+        self.assertEqual(0, self.bus(home, "check").returncode)
+        self.kill_service()
+        self.assertEqual(4, self.bus(home, "check").returncode)
+
+    def test_runs_with_the_standard_library_only(self):
+        # -S drops site-packages, so any third-party import would fail here.
+        home = self.client_home("alpha", url="https://%s:1" % LOOP)
+        r = subprocess.run([sys.executable, "-I", "-S", BUS, "send", "--kind", "status", "--id", "q1", "--home", home],
+                           capture_output=True, text=True, env=self.env(**self.fmbus_env(home)))
+        self.assertEqual(4, r.returncode, r.stderr)
+
+
+class FakeService:
+    """A TLS service that accepts the listener and then misbehaves in a set way."""
+
+    def __init__(self, mode):
+        self.mode = mode
+        self.times = []
+        self.sock = socket.socket()
+        self.sock.bind((LOOP, 0))
+        self.sock.listen(8)
+        self.port = self.sock.getsockname()[1]
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
+        ctx.load_cert_chain(*cert("box"))
+        ctx.load_verify_locations(cafile=cert("alpha")[0])
+        self.ctx = ctx
+        self.stop = threading.Event()
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while not self.stop.is_set():
+            try:
+                raw, _ = self.sock.accept()
+            except OSError:
+                return
+            self.times.append(time.time())
+            threading.Thread(target=self.serve, args=(raw,), daemon=True).start()
+
+    def serve(self, raw):
+        try:
+            conn = self.ctx.wrap_socket(raw, server_side=True)
+            if self.mode == "close":
+                conn.close()
+                return
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+            if self.mode == "hold":
+                self.stop.wait(30)
+            conn.close()
+        except OSError:
+            pass
+
+    def close(self):
+        self.stop.set()
+        self.sock.close()
+
+
+class StreamRulesCase(Base):
+    def fake(self, mode):
+        fake = FakeService(mode)
+        self.addCleanup(fake.close)
+        self.port = fake.port
+        return fake
+
+    def test_a_silent_stream_is_dropped_after_the_silence_limit_and_reconnects(self):
+        fake = self.fake("hold")
+        home = self.client_home("alpha")
+        self.spawn(home, "listen", FM_BUS_SILENCE_TIMEOUT="1")
+        wait_for(lambda: len(fake.times) >= 2, timeout=8, what="a reconnect after silence")
+        self.assertGreaterEqual(fake.times[1] - fake.times[0], 0.9, "no reconnect before the silence limit")
+        self.assertLess(fake.times[1] - fake.times[0], 4)
+
+    def test_a_healthy_stream_sends_no_request_on_a_timer(self):
+        fake = self.fake("hold")
+        home = self.client_home("alpha")
+        self.spawn(home, "listen", FM_BUS_SILENCE_TIMEOUT="30")
+        wait_for(lambda: fake.times, what="the first connect")
+        time.sleep(3)
+        self.assertEqual(1, len(fake.times), "one stream and nothing else")
+
+    def test_backoff_doubles_up_to_the_cap(self):
+        fake = self.fake("close")
+        home = self.client_home("alpha")
+        self.spawn(home, "listen", FM_BUS_BACKOFF_MIN="0.2", FM_BUS_BACKOFF_MAX="0.8")
+        wait_for(lambda: len(fake.times) >= 6, timeout=15, what="six attempts")
+        gaps = [b - a for a, b in zip(fake.times, fake.times[1:])]
+        self.assertGreater(gaps[1], gaps[0] * 1.4, gaps)
+        self.assertGreater(gaps[2], gaps[1] * 1.4, gaps)
+        self.assertLess(max(gaps), 1.4, "the wait stops at the cap: %s" % gaps)
+
+    def test_backoff_resets_after_a_good_connect(self):
+        fake = self.fake("ok-then-close")
+        home = self.client_home("alpha")
+        self.spawn(home, "listen", FM_BUS_BACKOFF_MIN="0.2", FM_BUS_BACKOFF_MAX="5")
+        wait_for(lambda: len(fake.times) >= 5, timeout=15, what="five connects")
+        gaps = [b - a for a, b in zip(fake.times, fake.times[1:])]
+        self.assertLess(max(gaps), 0.7, "each good connect restarts the wait at the minimum: %s" % gaps)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

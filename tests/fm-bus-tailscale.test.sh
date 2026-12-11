@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# tailscale.py: the tailscale transport of the message bus, proven against a real
+# service on 127.0.0.1 with an ephemeral port, self-signed certificates made by
+# openssl at test time, and synthetic names only. The cases live in
+# tests/fm-bus-tailscale-cases.py and run the real command line.
+set -u
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+CASES="$ROOT/tests/fm-bus-tailscale-cases.py"
+TMP_ROOT=$(fm_test_tmproot fm-bus-tailscale)
+CERTS="$TMP_ROOT/certs"
+
+# One self-signed certificate per role. The service trusts alpha and beta for
+# one pair each, and stranger is trusted by nobody.
+make_certs() {
+  local name
+  mkdir -p "$CERTS"
+  for name in box alpha beta stranger; do
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 \
+      -subj "/CN=$name.example.invalid" -keyout "$CERTS/$name.key" -out "$CERTS/$name.crt" \
+      >/dev/null 2>&1 || fail "openssl could not make the $name certificate"
+  done
+}
+
+run_cases() {  # <unittest selector>...
+  local out rc=0
+  out=$(FM_BUS_TEST_CERTS="$CERTS" python3 -I "$CASES" "$@" 2>&1) || rc=$?
+  expect_code 0 "$rc" "python cases $*"$'\n'"$out"
+}
+
+test_certificates_are_made_by_openssl() {
+  make_certs
+  assert_present "$CERTS/box.crt" "the service certificate exists"
+  assert_present "$CERTS/stranger.key" "the untrusted client key exists"
+  pass "self-signed certificates are made in a temporary directory"
+}
+
+test_delivery_queue_and_replay() {
+  run_cases BusCase.test_send_then_200 \
+    BusCase.test_duplicate_id_is_acknowledged_and_stored_once \
+    BusCase.test_service_down_keeps_the_message_and_flush_resends_the_same_id \
+    BusCase.test_replay_after_a_break_and_push_while_open \
+    BusCase.test_last_event_id_replays_later_events_in_order \
+    BusCase.test_torn_last_line_is_dropped_at_start
+  pass "send, duplicate, resend after an outage, push, replay and torn-line recovery"
+}
+
+test_authentication() {
+  run_cases BusCase.test_wrong_pair_is_403_and_stores_nothing \
+    BusCase.test_untrusted_client_fails_the_handshake
+  pass "a wrong pair gets 403 and an untrusted client fails the handshake"
+}
+
+test_listener_and_cursor() {
+  run_cases BusCase.test_listener_saves_the_cursor_only_after_the_inbox_note \
+    BusCase.test_server_home_listener_hears_client_messages \
+    BusCase.test_open_tasks_and_disabled_client \
+    BusCase.test_check
+  pass "the listener writes the cursor after the inbox note, and open-tasks and check work"
+}
+
+test_stream_rules() {
+  run_cases BusCase.test_keepalive_comment_while_a_stream_is_open \
+    StreamRulesCase.test_a_silent_stream_is_dropped_after_the_silence_limit_and_reconnects \
+    StreamRulesCase.test_a_healthy_stream_sends_no_request_on_a_timer \
+    StreamRulesCase.test_backoff_doubles_up_to_the_cap \
+    StreamRulesCase.test_backoff_resets_after_a_good_connect
+  pass "keepalive, 90 second silence rule, no timer request and backoff"
+}
+
+test_input_bounds_and_standard_library() {
+  run_cases BusCase.test_malformed_input \
+    BusCase.test_only_loopback_is_ever_bound \
+    BusCase.test_runs_with_the_standard_library_only
+  pass "malformed input is refused, only loopback is bound and no package is needed"
+}
+
+fm_test_run \
+  test_certificates_are_made_by_openssl \
+  test_delivery_queue_and_replay \
+  test_authentication \
+  test_listener_and_cursor \
+  test_stream_rules \
+  test_input_bounds_and_standard_library
