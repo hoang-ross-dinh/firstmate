@@ -465,7 +465,7 @@ cmd_disable() {
 # --- tailscale send ---------------------------------------------------------
 
 ts_send() {
-  local kind="" id="" re="" body="" have_body=0 body_file="" args=() a
+  local kind="" id="" re="" body="" have_body=0 body_file="" args=()
   while [ "$#" -gt 0 ]; do
     [ "$#" -ge 2 ] || die 2 "$1 needs a value"
     case "$1" in

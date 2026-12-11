@@ -2,7 +2,7 @@
 # bus-transports/git.sh - the git message bus transport: a private git repository as the only
 # channel between a client home and a server home that cannot reach each other
 # directly. docs/git-message-bus.md owns the protocol and the operator and
-# agent duties; docs/configuration.md "Git message bus" owns config/gitbus.
+# agent duties; docs/configuration.md "Remote message bus" owns config/fmbus.
 #
 # Usage:
 #   bus-transports/git.sh enable --role client --remote <bus-remote> --pair <pair> [limits]
@@ -42,7 +42,7 @@
 #            handled. After a successful fetch it also retries pushes that an
 #            earlier send left queued, and a failed retry never changes its
 #            exit status. A disabled home with no open task, and a home without
-#            config/gitbus, do nothing and exit 0.
+#            config/fmbus, do nothing and exit 0.
 # ack <id>   Mark a message handled in this home's private state. Handling an
 #            id twice is a no-op. Acking a done or failed message closes the
 #            task it names.
@@ -62,17 +62,9 @@
 #            again with the same --id to retry, or run poll. A client has one
 #            pair. A server must pass --pair. --dir defaults to the role's own
 #            direction and is refused when it names the other one.
-# enable     Write config/gitbus. With no arguments it re-enables a disabled
-#            home and keeps the other settings.
-# disable    Without open tasks, remove config/gitbus. With open tasks, keep
-#            reading but send no new task: it sets enabled=0 until the tasks
-#            end. --abandon forgets the open tasks and removes the config.
-# get <key>  Print one value from config/gitbus: role, remote, pair, pairs,
-#            enabled (0 or 1), ack_limit_minutes (15), silence_limit_minutes
-#            (120), poll_interval_seconds (60). The three limits print their
-#            default when the file or the key is absent. enabled prints 0 when
-#            the file is absent. The other keys print nothing and exit 1 when
-#            unset.
+# enable, disable and get are not verbs of this script. bin/fm-bus.sh owns the
+# config, the on and off switch and the limits, and passes each config key here as
+# FMBUS_<KEY>. listen and serve exit 2: the monitoring source polls the bus remote.
 #
 # --- procevent (the monitoring source) ---
 #
@@ -85,15 +77,15 @@
 #   bus-transports/git.sh procevent retire
 #
 # arm        Register the one `git` source through bin/fm-procevent.sh. A
-#            home with no config/gitbus is not on the bus, so arm registers
+#            home with no config/fmbus is not on the bus, so arm registers
 #            nothing and prints `off`. A home arms once and keeps the source:
-#            the poll below idles while config/gitbus is absent.
+#            the poll below idles while config/fmbus is absent.
 # poll       The blocking child the generic runner executes; never run this
 #            directly in a conversational turn. It loops at the configured poll
 #            interval. Each round it reads `bin/bus-transports/git.sh poll` (new
 #            messages) and `bin/bus-transports/git.sh open-tasks` (the sent tasks that
 #            are not finished), and exits with one result document as soon as
-#            something not yet announced is found. While config/gitbus is
+#            something not yet announced is found. While config/fmbus is
 #            absent it only sleeps: it calls nothing and wakes nothing.
 # classify   Print the captured result class: blocker, message, error, or unknown.
 # terminal   Never terminal: the source stays registered, and the runner
@@ -119,8 +111,8 @@
 # lose one announcement. The home still sees the message at its next poll of
 # `bus-transports/git.sh poll`, because the source never acks.
 #
-# The role is only ever read from config/gitbus. It is never inferred from a
-# host name or an environment variable, and config/gitbus is not on the config
+# The role is only ever read from config/fmbus. It is never inferred from a
+# host name or an environment variable, and config/fmbus is not on the config
 # inheritance allowlist (bin/fm-config-inherit-lib.sh).
 #
 # Exit codes: 0 success, 1 get found no value, 2 usage or config error,
@@ -511,7 +503,6 @@ cmd_open_tasks() {
 # adapter name "git" means this transport.
 pe_main() (
   set +e
-  CONFIG_DIR="$CONFIG"
   GITBUS_CONFIG="$CONF"
   # FM_GITBUS_BIN is a test seam: the suite swaps the sibling reads for a stub.
   GITBUS="${FM_GITBUS_BIN:-$SCRIPT_DIR/../fm-bus.sh}"
@@ -523,7 +514,7 @@ pe_main() (
   DEFAULT_INTERVAL=60
   DEFAULT_ACK_LIMIT=15
   DEFAULT_SILENCE_LIMIT=120
-  # Sleep while config/gitbus is absent. Long, because nothing is waiting for it.
+  # Sleep while config/fmbus is absent. Long, because nothing is waiting for it.
   IDLE_SECONDS=30
   # A git fetch can hang on a dead network. Bound every read so one hang cannot
   # stop the timers.
@@ -541,8 +532,11 @@ pe_main() (
   }
   die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 
+  # Both validators are passed to config_value by name.
+  # shellcheck disable=SC2329
   positive_int() { case "${1-}" in ''|*[!0-9]*|0) return 1 ;; *) return 0 ;; esac }
 
+  # shellcheck disable=SC2329
   positive_number() {
     case "${1-}" in
       ''|*[!0-9.]*|*.*.*|.|*.) return 1 ;;
@@ -608,7 +602,7 @@ pe_main() (
     local interval ack_limit silence_limit now msgs tasks read_ok fails=0
     local events keys announced new_keys fresh
     while :; do
-      # While no config/gitbus exists the home is not on the bus, so nothing is called.
+      # While no config/fmbus exists the home is not on the bus, so nothing is called.
       if [ ! -f "$GITBUS_CONFIG" ]; then
         sleep "$IDLE_SECONDS"
         continue
@@ -662,7 +656,7 @@ pe_main() (
   cmd_arm() {
     [ "$#" -eq 0 ] || usage
     if [ ! -f "$GITBUS_CONFIG" ]; then
-      printf 'off: no config/gitbus\n'
+      printf 'off: no config/fmbus\n'
       return 0
     fi
     "$SCRIPT_DIR/../fm-procevent.sh" register git "$SOURCE_ID" \

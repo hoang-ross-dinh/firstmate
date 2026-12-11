@@ -51,7 +51,7 @@ T=$'\t'
 run_poll() {
   FM_HOME="$HOME_DIR" GB="$GB" FM_GITBUS_BIN="$BIN/stub-bus.sh" fm_run_timed "$1" "$ADAPTER" poll 2>&1
 }
-reset() { rm -f "$GB"/* "$HOME_DIR/state/.gitbus-announced"; : > "$HOME_DIR/config/gitbus"; }
+reset() { rm -f "$GB"/* "$HOME_DIR/state/.gitbus-announced"; : > "$HOME_DIR/config/fmbus"; }
 # classify_of <result text>: the adapter classifies a file, so write one.
 classify_of() { printf '%s\n' "$1" > "$LAB/result"; "$ADAPTER" classify "$LAB/result"; }
 # The format is the caller's on purpose: fixtures carry \t and \n escapes.
@@ -63,18 +63,18 @@ printf '%s\n' "$help" | grep -Fq 'procevent retire' || fail "help omitted the re
 printf '%s\n' "$help" | grep -Fq 'set -u' && fail "help leaked executable source"
 ok "help renders only the complete header"
 
-# M-1: no config/gitbus means no calls and no output.
-reset; rm -f "$HOME_DIR/config/gitbus"
+# M-1: no config/fmbus means no calls and no output.
+reset; rm -f "$HOME_DIR/config/fmbus"
 messages 'alpha/out\tm1\tack\tt1\t%s\n' "$NOW"
 out=$(run_poll 2); rc=$?
-[ "$rc" -eq 124 ] || fail "poll without config/gitbus exited early (rc=$rc): $out"
-[ -z "$out" ] || fail "poll without config/gitbus printed: $out"
-[ ! -e "$GB/calls" ] || fail "poll without config/gitbus called the bus: $(cat "$GB/calls")"
-ok "an absent config/gitbus keeps the source silent and idle"
+[ "$rc" -eq 124 ] || fail "poll without config/fmbus exited early (rc=$rc): $out"
+[ -z "$out" ] || fail "poll without config/fmbus printed: $out"
+[ ! -e "$GB/calls" ] || fail "poll without config/fmbus called the bus: $(cat "$GB/calls")"
+ok "an absent config/fmbus keeps the source silent and idle"
 
-arm_out=$(FM_HOME="$HOME_DIR" "$ADAPTER" arm) || fail "arm without config/gitbus failed"
-[ "$arm_out" = "off: no config/gitbus" ] || fail "arm without config/gitbus said: $arm_out"
-ok "arm without config/gitbus registers nothing"
+arm_out=$(FM_HOME="$HOME_DIR" "$ADAPTER" arm) || fail "arm without config/fmbus failed"
+[ "$arm_out" = "off: no config/fmbus" ] || fail "arm without config/fmbus said: $arm_out"
+ok "arm without config/fmbus registers nothing"
 
 # B-9: a new message wakes once.
 reset
@@ -205,19 +205,19 @@ CH="$LAB/client"
 SH="$LAB/server"
 git init -q --bare "$REMOTE"
 mkdir -p "$CH" "$SH"
-FM_HOME="$CH" "$FM_ROOT/bin/bus-transports/git.sh" enable --role client --remote "$REMOTE" --pair alpha --poll-interval-seconds 1 >/dev/null || fail "client enable failed"
-FM_HOME="$SH" "$FM_ROOT/bin/bus-transports/git.sh" enable --role server --remote "$REMOTE" --pairs alpha --poll-interval-seconds 1 >/dev/null || fail "server enable failed"
-FM_HOME="$CH" "$FM_ROOT/bin/bus-transports/git.sh" send --kind task --id t1 --body "synthetic task" >/dev/null || fail "client send failed"
+FM_HOME="$CH" "$FM_ROOT/bin/fm-bus.sh" enable --transport git --role client --remote "$REMOTE" --pair alpha --poll-interval-seconds 1 >/dev/null || fail "client enable failed"
+FM_HOME="$SH" "$FM_ROOT/bin/fm-bus.sh" enable --transport git --role server --remote "$REMOTE" --pairs alpha --poll-interval-seconds 1 >/dev/null || fail "server enable failed"
+FM_HOME="$CH" "$FM_ROOT/bin/fm-bus.sh" send --kind task --id t1 --body "synthetic task" >/dev/null || fail "client send failed"
 out=$(FM_HOME="$SH" fm_run_timed 20 "$FM_ROOT/bin/fm-procevent-git.sh" poll 2>&1); rc=$?
 [ "$rc" -eq 0 ] || fail "server source did not wake on a real task message (rc=$rc): $out"
 printf '%s\n' "$out" | grep -Eq "^message${T}alpha/in${T}t1${T}task${T}" || fail "server result lacks the task message: $out"
-[ "$(FM_HOME="$CH" "$FM_ROOT/bin/bus-transports/git.sh" open-tasks | cut -f1,3)" = "t1${T}-" ] || fail "client open-tasks does not show the unacked task"
+[ "$(FM_HOME="$CH" "$FM_ROOT/bin/fm-bus.sh" open-tasks | cut -f1,3)" = "t1${T}-" ] || fail "client open-tasks does not show the unacked task"
 ok "a task sent through the real bus command wakes the server source"
 
 # arm registers through the real runner, then retire removes it.
 REAL_HOME="$LAB/real-home"
 mkdir -p "$REAL_HOME/state" "$REAL_HOME/config"
-: > "$REAL_HOME/config/gitbus"
+: > "$REAL_HOME/config/fmbus"
 chmod 700 "$REAL_HOME/state"
 out=$(FM_HOME="$REAL_HOME" "$FM_ROOT/bin/fm-procevent-git.sh" arm 2>&1) || fail "arm failed: $out"
 printf '%s\n' "$out" | grep -qx 'armed: git' || fail "arm did not report armed: $out"
