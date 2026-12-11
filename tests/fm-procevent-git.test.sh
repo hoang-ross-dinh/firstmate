@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Behavioral tests for bin/fm-procevent-gitbus.sh.
-# The sibling bin/fm-gitbus.sh is replaced by a stub that prints the shared
+# Behavioral tests for bin/fm-procevent-git.sh.
+# The sibling bin/bus-transports/git.sh is replaced by a stub that prints the shared
 # contract formats from fixture files, so the adapter is tested alone.
 set -u
 
@@ -21,8 +21,10 @@ BIN="$LAB/bin"
 HOME_DIR="$LAB/home"
 GB="$LAB/gb"
 mkdir -p "$BIN" "$HOME_DIR/state" "$HOME_DIR/config" "$GB"
-cp "$FM_ROOT/bin/fm-procevent-gitbus.sh" "$FM_ROOT/bin/fm-timeout-lib.sh" "$BIN/"
-cat > "$BIN/fm-gitbus.sh" <<'SH'
+mkdir -p "$BIN/bus-transports"
+cp "$FM_ROOT/bin/fm-procevent-git.sh" "$FM_ROOT/bin/fm-timeout-lib.sh" "$BIN/"
+cp "$FM_ROOT/bin/bus-transports/git.sh" "$BIN/bus-transports/"
+cat > "$BIN/stub-bus.sh" <<'SH'
 #!/usr/bin/env bash
 # Stub of the shared contract. Fixtures live in $GB.
 printf '%s\n' "$1" >> "$GB/calls"
@@ -39,15 +41,15 @@ case "$1" in
     ;;
 esac
 SH
-chmod +x "$BIN/fm-gitbus.sh"
+chmod +x "$BIN/stub-bus.sh"
 
-ADAPTER="$BIN/fm-procevent-gitbus.sh"
+ADAPTER="$BIN/fm-procevent-git.sh"
 NOW=$(date +%s)
 T=$'\t'
 
 # run_poll <seconds>: run poll for at most that long; rc 124 means it kept waiting.
 run_poll() {
-  FM_HOME="$HOME_DIR" GB="$GB" fm_run_timed "$1" "$ADAPTER" poll 2>&1
+  FM_HOME="$HOME_DIR" GB="$GB" FM_GITBUS_BIN="$BIN/stub-bus.sh" fm_run_timed "$1" "$ADAPTER" poll 2>&1
 }
 reset() { rm -f "$GB"/* "$HOME_DIR/state/.gitbus-announced"; : > "$HOME_DIR/config/gitbus"; }
 # classify_of <result text>: the adapter classifies a file, so write one.
@@ -57,7 +59,7 @@ classify_of() { printf '%s\n' "$1" > "$LAB/result"; "$ADAPTER" classify "$LAB/re
 messages() { printf "$@" > "$GB/messages"; }
 
 if help=$("$ADAPTER" --help 2>&1); then fail "help unexpectedly exited zero"; fi
-printf '%s\n' "$help" | grep -Fq 'fm-procevent-gitbus.sh retire' || fail "help omitted the retire usage"
+printf '%s\n' "$help" | grep -Fq 'procevent retire' || fail "help omitted the retire usage"
 printf '%s\n' "$help" | grep -Fq 'set -u' && fail "help leaked executable source"
 ok "help renders only the complete header"
 
@@ -79,7 +81,7 @@ reset
 messages 'alpha/out\tm1\tack\tt1\t%s\n' "$NOW"
 out=$(run_poll 5); rc=$?
 [ "$rc" -eq 0 ] || fail "poll did not exit on a new message (rc=$rc): $out"
-printf '%s\n' "$out" | grep -qx 'gitbus: gitbus' || fail "result lacks the header: $out"
+printf '%s\n' "$out" | grep -qx 'git: git' || fail "result lacks the header: $out"
 printf '%s\n' "$out" | grep -Fqx "message${T}alpha/out${T}m1${T}ack${T}t1${T}$NOW" || fail "result lacks the message line: $out"
 [ "$(classify_of "$out")" = message ] || fail "message result misclassified"
 ok "a new message ends the poll with one result line"
@@ -188,10 +190,10 @@ out=$(run_poll 2); rc=$?
 ok "a failed read keeps the announced record"
 
 # classify and terminal.
-printf 'gitbus: gitbus\n' > "$LAB/empty.result"
+printf 'git: git\n' > "$LAB/empty.result"
 [ "$("$ADAPTER" classify "$LAB/empty.result")" = unknown ] || fail "empty result is not unknown"
 if "$ADAPTER" terminal "$LAB/empty.result"; then fail "a capture ended the source"; fi
-[ "$("$ADAPTER" source-id)" = gitbus ] || fail "source id is not gitbus"
+[ "$("$ADAPTER" source-id)" = git ] || fail "source id is not git"
 ok "classify, terminal and source-id answer as documented"
 
 # The real bus command over a local bare remote: a task the client sends wakes
@@ -203,13 +205,13 @@ CH="$LAB/client"
 SH="$LAB/server"
 git init -q --bare "$REMOTE"
 mkdir -p "$CH" "$SH"
-FM_HOME="$CH" "$FM_ROOT/bin/fm-gitbus.sh" enable --role client --remote "$REMOTE" --pair alpha --poll-interval-seconds 1 >/dev/null || fail "client enable failed"
-FM_HOME="$SH" "$FM_ROOT/bin/fm-gitbus.sh" enable --role server --remote "$REMOTE" --pairs alpha --poll-interval-seconds 1 >/dev/null || fail "server enable failed"
-FM_HOME="$CH" "$FM_ROOT/bin/fm-gitbus.sh" send --kind task --id t1 --body "synthetic task" >/dev/null || fail "client send failed"
-out=$(FM_HOME="$SH" fm_run_timed 20 "$FM_ROOT/bin/fm-procevent-gitbus.sh" poll 2>&1); rc=$?
+FM_HOME="$CH" "$FM_ROOT/bin/bus-transports/git.sh" enable --role client --remote "$REMOTE" --pair alpha --poll-interval-seconds 1 >/dev/null || fail "client enable failed"
+FM_HOME="$SH" "$FM_ROOT/bin/bus-transports/git.sh" enable --role server --remote "$REMOTE" --pairs alpha --poll-interval-seconds 1 >/dev/null || fail "server enable failed"
+FM_HOME="$CH" "$FM_ROOT/bin/bus-transports/git.sh" send --kind task --id t1 --body "synthetic task" >/dev/null || fail "client send failed"
+out=$(FM_HOME="$SH" fm_run_timed 20 "$FM_ROOT/bin/fm-procevent-git.sh" poll 2>&1); rc=$?
 [ "$rc" -eq 0 ] || fail "server source did not wake on a real task message (rc=$rc): $out"
 printf '%s\n' "$out" | grep -Eq "^message${T}alpha/in${T}t1${T}task${T}" || fail "server result lacks the task message: $out"
-[ "$(FM_HOME="$CH" "$FM_ROOT/bin/fm-gitbus.sh" open-tasks | cut -f1,3)" = "t1${T}-" ] || fail "client open-tasks does not show the unacked task"
+[ "$(FM_HOME="$CH" "$FM_ROOT/bin/bus-transports/git.sh" open-tasks | cut -f1,3)" = "t1${T}-" ] || fail "client open-tasks does not show the unacked task"
 ok "a task sent through the real bus command wakes the server source"
 
 # arm registers through the real runner, then retire removes it.
@@ -217,11 +219,11 @@ REAL_HOME="$LAB/real-home"
 mkdir -p "$REAL_HOME/state" "$REAL_HOME/config"
 : > "$REAL_HOME/config/gitbus"
 chmod 700 "$REAL_HOME/state"
-out=$(FM_HOME="$REAL_HOME" "$FM_ROOT/bin/fm-procevent-gitbus.sh" arm 2>&1) || fail "arm failed: $out"
-printf '%s\n' "$out" | grep -qx 'armed: gitbus' || fail "arm did not report armed: $out"
-FM_HOME="$REAL_HOME" "$FM_ROOT/bin/fm-procevent.sh" list 2>&1 | grep -q 'gitbus' || fail "runner does not list the gitbus source"
-FM_HOME="$REAL_HOME" "$FM_ROOT/bin/fm-procevent-gitbus.sh" retire >/dev/null 2>&1 || fail "retire failed"
-FM_HOME="$REAL_HOME" "$FM_ROOT/bin/fm-procevent.sh" list 2>&1 | grep -q 'gitbus' && fail "runner still lists the source after retire"
+out=$(FM_HOME="$REAL_HOME" "$FM_ROOT/bin/fm-procevent-git.sh" arm 2>&1) || fail "arm failed: $out"
+printf '%s\n' "$out" | grep -qx 'armed: git' || fail "arm did not report armed: $out"
+FM_HOME="$REAL_HOME" "$FM_ROOT/bin/fm-procevent.sh" list 2>&1 | grep -q git || fail "runner does not list the git source"
+FM_HOME="$REAL_HOME" "$FM_ROOT/bin/fm-procevent-git.sh" retire >/dev/null 2>&1 || fail "retire failed"
+FM_HOME="$REAL_HOME" "$FM_ROOT/bin/fm-procevent.sh" list 2>&1 | grep -q "git " && fail "runner still lists the source after retire"
 ok "arm registers the source with the runner and retire removes it"
 
-printf '# all fm-procevent-gitbus tests passed\n'
+printf '# all fm-procevent-git tests passed\n'

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# fm-gitbus.sh: the git message bus, proven against a local bare repository as
+# bus-transports/git.sh: the git message bus, proven against a local bare repository as
 # the bus remote and synthetic data only.
 set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-GB="$ROOT/bin/fm-gitbus.sh"
-TMP_ROOT=$(fm_test_tmproot fm-gitbus)
+GB="$ROOT/bin/bus-transports/git.sh"
+TMP_ROOT=$(fm_test_tmproot bus-transports-git)
 fm_git_identity
 
 # A fresh bus: a bare remote plus a client home (pair alpha) and a server home
