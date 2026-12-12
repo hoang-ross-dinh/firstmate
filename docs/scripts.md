@@ -57,6 +57,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-ensure-agents-md.sh` | Manually initialize project agent-memory files (see the helper's header and help) |
 | `fm-capacity.sh`         | Report of open lanes against the optional `config/lane-capacity` target, or a measured `auto` budget, and host headroom for queued-work dispatch; `--publish` writes this home's `state/lane-capacity.json`, and `--spawn-gate` is the opt-in spawn check |
 | `fm-bus.sh`              | Remote message bus front door: `enable`, `disable`, `status`, `certs`, `get`, `send`, `poll`, `ack` and `open-tasks` over the `tailscale` or `git` transport ([protocol](remote-message-bus.md), [setup guide](remote-message-bus-setup.md)) |
+| `fm-box-recover.sh`      | Box restart recovery: `status` reports the session, bus, listener, board and forwards as up or down, `start` starts only what is down, `units` prints a systemd user unit or cron `@reboot` line ([runbook](box-recovery.md)) |
 | `bus-transports/git.sh`  | The git transport of the bus: `send`, `poll`, `ack`, `open-tasks` and the `procevent` monitoring source over a private git remote |
 | `bus-transports/tailscale.py` | The tailscale transport of the bus: `serve`, `send`, `flush`, `listen`, `check` and `open-tasks` over mutual TLS |
 | `fm-lane-vitals-lib.sh`  | Read-only host vitals and per-lane process attribution behind `fm-capacity.sh`'s auto budget (Linux, macOS, the Windows host from WSL2, and native Windows under Git Bash/MSYS) |

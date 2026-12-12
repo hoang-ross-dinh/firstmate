@@ -458,6 +458,10 @@
       "audience": "operator-current"
     },
     {
+      "path": "docs/box-recovery.md",
+      "audience": "operator-current"
+    },
+    {
       "path": "docs/herdr-backend.md",
       "audience": "operator-current"
     },
@@ -1351,6 +1355,22 @@
     },
     {
       "path": "openspec/specs/remote-message-bus/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-box-restart-recovery/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-box-restart-recovery/specs/box-restart-recovery/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-box-restart-recovery/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/box-restart-recovery/spec.md",
       "audience": "maintainer-architecture"
     },
     {
