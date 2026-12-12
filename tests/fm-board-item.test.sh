@@ -20,6 +20,8 @@ STUB="$TMP_ROOT/stub-publish.sh"
 cat > "$STUB" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_LOG"
+# The collect cache path each call saw, so a test can compare the check and the publish.
+[ "${1-}" != check ] && [ "${1-}" != publish ] || printf 'cache %s %s\n' "$1" "${FM_RECAP_COLLECT_CACHE-}" >> "$STUB_LOG"
 case "${1-}" in
   read) printf '%s\n' "${STUB_READ:-[]}" ;;
   recap-path) printf '%s\n' "$STUB_RECAP_PATH" ;;
@@ -577,6 +579,19 @@ test_a_strict_rule_refusal_leaves_the_file_unwritten_lists_the_failures_and_neve
   pass "a strict rule refusal leaves the file unwritten, lists every failure, and never publishes"
 }
 
+test_the_check_and_the_publish_share_one_backlog_read_cache_that_is_removed_after() {
+  new_recap
+  run_item LW --summary shared
+  expect_code 0 "$STATUS" "an edit that checks and publishes"
+  local check_cache publish_cache
+  check_cache=$(sed -n 's/^cache check //p' "$STUB_LOG")
+  publish_cache=$(sed -n 's/^cache publish //p' "$STUB_LOG")
+  [ -n "$check_cache" ] || fail "the check got no collect cache path"
+  assert_equals "$check_cache" "$publish_cache" "the check and the publish share one cache file"
+  [ ! -e "$check_cache" ] || fail "the cache file outlived the command"
+  pass "the check and the publish share one backlog read cache that is removed after"
+}
+
 test_option_given_once_or_more_replaces_the_whole_list_and_clear_options_empties_it() {
   new_recap
   run_item LW --option 'term=go-a,means=Fix it, then wait for the deploy.,next=The worker files a ticket.' --option 'term=go-b,means=Skip it.' --no-publish
@@ -879,6 +894,7 @@ fm_test_run \
   test_problem_sets_clears_and_reads_stdin_and_a_too_long_one_exits_2 \
   test_context_sets_clears_and_reads_stdin_and_a_too_long_one_exits_2 \
   test_a_strict_rule_refusal_leaves_the_file_unwritten_lists_the_failures_and_never_publishes \
+  test_the_check_and_the_publish_share_one_backlog_read_cache_that_is_removed_after \
   test_option_given_once_or_more_replaces_the_whole_list_and_clear_options_empties_it \
   test_a_bad_option_or_a_conflicting_flag_exits_2_before_anything_is_written \
   test_an_ask_that_is_not_held_warns_on_stderr_and_a_held_or_finished_one_does_not \

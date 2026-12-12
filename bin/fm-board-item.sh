@@ -537,7 +537,11 @@ if [ "$IS_NEW" -eq 0 ]; then
 fi
 
 tmp=$(mktemp "$(dirname "$RECAP")/.$(basename "$RECAP").XXXXXX") || fail 1 "cannot stage the edit"
-trap 'rm -f -- "$tmp"' EXIT
+# The strict check below and the publish after it both collect every backlog, which
+# is the slow part. One cache file lets the second reuse the first's read.
+cache=$(mktemp "${TMPDIR:-/tmp}/fm-board-item-collect.XXXXXX") || fail 1 "cannot stage the backlog read"
+export FM_RECAP_COLLECT_CACHE=$cache
+trap 'rm -f -- "$tmp" "$cache"' EXIT
 # cp -p carries the original mode, which mktemp would otherwise narrow to 0600.
 cp -p "$RECAP" "$tmp"
 # A task's links is stored as [] rather than removed when the last one is dropped,
