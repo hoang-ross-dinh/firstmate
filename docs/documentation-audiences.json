@@ -1406,6 +1406,18 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "openspec/changes/archive/2026-12-12-bus-listener-doorbell/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-bus-listener-doorbell/specs/remote-message-bus/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-bus-listener-doorbell/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "openspec/changes/archive/2026-12-12-devbox-two-way-bus/proposal.md",
       "audience": "maintainer-architecture"
     },

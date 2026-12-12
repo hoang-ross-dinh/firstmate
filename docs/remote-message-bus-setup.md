@@ -264,6 +264,51 @@ That mechanism is not part of the bus and was not run for this guide.
 To stop a process, run `kill <pid>` with the pid of that process.
 `disable` does not stop the processes.
 
+### 3.8 Ring an idle session (doorbell)
+
+A note and a queued wake do not start a turn in an idle firstmate session.
+The doorbell types one fixed line into the tmux pane of that session after the listener saves a new note.
+Set it up on each side that must wake by itself: the box, the laptop, or both.
+The two sides use the same keys and the same code.
+The ring is best effort.
+It never blocks the note or the cursor, and the next typed turn drains the inbox anyway.
+
+1. On the side to wake, find the tmux target of the pane that runs the firstmate session.
+   Run `tmux list-panes -a -F '#{session_name}:#{window_index}.#{pane_index} #{pane_title}'`.
+   This guide uses `example-session:0.0`.
+2. Run `enable` again with the same options as before and add the doorbell options.
+   The option `--doorbell-match` is optional.
+
+   ```bash
+   FM_HOME=/srv/example/home bin/fm-bus.sh enable --role server --pairs alpha \
+     --server-cert /srv/example/home/data/fmbus/certs/server.crt \
+     --server-key /srv/example/home/data/fmbus/certs/server.key \
+     --client-certs alpha:/srv/example/home/data/fmbus/certs/alpha.crt \
+     --doorbell-pane example-session:0.0 --doorbell-match firstmate
+   ```
+
+   On the laptop, add the same two options to the client `enable` command of section 3.4.
+   A later `enable` without these options keeps both lines.
+3. Restart the listener of that side.
+   The listener reads `config/fmbus` once at start, so a running listener keeps the old values.
+   Stop it with `kill <pid>` and start it again as in section 3.6.
+4. Run `fm-bus.sh status`.
+   It prints `doorbell: example-session:0.0`.
+
+The listener rings only when all of these hold:
+
+- The message is new to the home. A replayed request id rings nothing.
+- The pane exists. The listener never picks another pane.
+- The pane title or current command contains `doorbell_match`, when you set it.
+- The composer is empty, so the Enter key cannot submit a half-typed draft.
+- No ring went out in the last 5 seconds, so a burst of messages gives one ring.
+
+The line is a constant that tells the session to drain its wake queue and inbox.
+It never holds a message id, kind or body.
+The listener has no busy check, because tmux gives no busy verdict.
+A session in the middle of a turn queues the line and reads it when the turn ends.
+A skipped ring leaves the note and the queued wake in place.
+
 ## 4. Git transport setup
 
 The git transport has no certificates, no service and no listener.
@@ -488,7 +533,10 @@ Exit codes: 0 success, 1 `get` found no value, 2 usage or config error, 3 refuse
 | Listener log: `stream ... broke: [Errno 2] No such file or directory: '...fm-inbox.sh'` | `FM_BUS_INBOX` names a file that does not exist. | Fix the path or unset the variable (section 3.6). |
 | `tailscale: config error: no FMBUS_* settings: run this through bin/fm-bus.sh`, exit 3 | The transport script ran with no `FMBUS_*` variables. | Export the keys first (section 3.6). |
 | `tailscale: config error: FMBUS_<KEY> is not set`, exit 3 | A needed key is missing in `config/fmbus`. | Run `enable` again. |
-| Service log: `connection from <ip> refused: ...` | A client with an unknown certificate called the service. | Check the exchanged `.crt` files. |
+| Listener log: `tailscale: doorbell skipped: pane <target> does not exist` | `doorbell_pane` names no live pane, or the tmux server is down. | Run `tmux list-panes -a` and correct the key with `enable --doorbell-pane`. Restart the listener. |
+| Listener log: `tailscale: doorbell skipped: the composer of pane <target> is <state>, not empty` | The session holds a half-typed draft, or its composer is not recognized. | No action. The next typed turn drains the inbox. |
+| Listener log: `tailscale: doorbell failed: tmux is not installed` | The listener runs with a `PATH` that has no tmux. | Start the listener from a shell where `tmux` resolves, then restart it. |
+| Service log: `connection from <ip> refused: ... | A client with an unknown certificate called the service. | Check the exchanged `.crt` files. |
 
 ## 8. Security
 
