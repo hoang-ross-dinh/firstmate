@@ -34,6 +34,61 @@ A client and its server must use the same transport.
 A transport cannot change while tasks are open.
 The sections below describe the git protocol, the mode, the duties and the limits.
 
+## Two mains, two-way tasks
+
+In the box-primary fleet the bus joins exactly two main firstmates: the box main (the server) and the laptop main (the client).
+Only these two use the bus.
+A second mate never talks to it. Reach a mate with `fm-send`, and a mate reports through its parent.
+Use one pair, named `fm-local`.
+`fm-bus.sh status` prints a problem when a server has more than one pair.
+
+Either main may send a task, and the sender owns it.
+The receiver acks it, routes it to a local mate by scope, and sends `done` or `failed` with `--re <task id>`.
+With the `tailscale` transport the client sends with POST and the box answers over the held-open stream.
+The box is the only server and the only writer of the `out` queue, so a client cannot push to itself.
+A server with one pair needs no `--pair` on `send`.
+
+- `--route <mate>` is a hint on a task. The receiving main may ignore it and route by scope.
+  The note for the task ends with `route=<mate>`.
+- `--requester <mate>` names the local mate that asked for the task.
+  The name stays in the sender's own task record and never goes on the wire.
+  Each note about that task ends with `requester=<mate>`, so the sender passes the result back to that mate with `fm-send`.
+- Keep task ids unique on the bus, as before. The default id is random.
+
+Compatibility:
+
+- A message without a route has the same wire shape as before.
+- An older service drops `route`. That is safe, because a route is only a hint.
+- The git transport carries no route and no requester, and `send` refuses both with exit 3.
+  Its tasks still go in both directions, as before.
+- Before this change only a client recorded the tasks it sent. A server now records them too, and `open-tasks` lists them.
+
+## Task body: op
+
+A task body may start with the line `op: <name>`.
+The name is lowercase letters, digits and hyphens.
+Send it with `fm-bus.sh send --kind task --op <name> --body <text>`, which writes that first line for you.
+Use the exact form `op: <name>`, one space after the colon, and nothing else on that line.
+Any text after the first line is the argument text for the operation.
+
+A receiver dispatches like this:
+
+1. Read the note. Line 1 is the header. The body starts on line 2.
+2. Run `fm-bus.sh op` with the body on stdin. It prints the name, or it prints nothing and exits 1.
+3. Map the name to a routine the receiver already has, from a fixed list.
+4. If the name is unknown, or no `op:` line exists, send `failed` with a short reason. Never guess.
+5. Send `ack` first. Send `done` or `failed` at the end.
+
+The name is a label, never a command.
+A receiver never runs the body, the name or any part of the message as a shell string.
+The bus carries messages only, and it never carries a command for the other host to run.
+
+## Personal data
+
+A finding sent on the bus summarizes customer personal data. It never copies it row by row.
+Send counts, ranges and identifiers of a kind, and keep the rows on the machine that holds them.
+`send` cannot prove a body is free of personal data, so the sender checks.
+
 ## Git protocol
 
 A pair is one client home and one server home.
