@@ -278,12 +278,49 @@ test_a_listing_that_hits_the_limit_is_read_again_in_full() {
   pass "a listing that hits the limit is read again in full"
 }
 
-test_a_task_whose_show_call_fails_keeps_its_row_from_the_listing() {
-  local home out fakebin real
+# The collection of <home> through the real path, cached into <home>/collected.json.
+collect_real() {  # <home> [env...]
+  local home=$1
+  shift
+  rm -f "$home/collected.json"
+  home_run "$home" env -u FM_RECAP_COLLECT_FILE FM_CONFIG_OVERRIDE="$home/config" \
+    FM_RECAP_COLLECT_CACHE="$home/collected.json" "$@" "$PUBLISH" check "$home/recap.json" >/dev/null 2>&1 || true
+  cat "$home/collected.json"
+}
+
+# A listing cuts a long cell, and a cell with a comma, a quote, a backslash, or a
+# newline is quoted, so the collection must give back exactly the text that was
+# stored, as `show --full` did before the rows came from one listing.
+test_a_title_or_body_with_commas_quotes_or_newlines_is_collected_whole() {
+  local home rows short_body long_body long_title
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skipped: tasks-axi not found"; return 0; }
+  home=$(make_backlog_home cell-text)
+  short_body=$'First line, with a comma.\nSecond "quoted" line, and a back\\slash.\n\nLast line after a blank one.'
+  long_body=$(printf 'Long line %s, with commas and "quotes".\n' $(seq 1 30))
+  long_title='A title past the listing cut, with commas, and a "quote", that goes on and on to be cut'
+  printf '%s' "$short_body" > "$home/short.txt"
+  printf '%s' "$long_body" > "$home/long.txt"
+  (cd "$home" && tasks-axi add short-text 'Short, "titled" task' --repo r --body-file "$home/short.txt" >/dev/null \
+    && tasks-axi add long-text "$long_title" --repo r --body-file "$home/long.txt" >/dev/null \
+    && tasks-axi add no-body "No body" --repo r >/dev/null) || fail "could not create the tasks"
+  write_recap "$home" '{}'
+  rows=$(collect_real "$home")
+  printf '%s' "$rows" | jq -e --arg b "$short_body" '.tasks[] | select(.id == "short-text") | .note == $b and .title == "Short, \"titled\" task"' >/dev/null \
+    || fail "a short multi-line body or a title with commas and quotes changed: $(printf '%s' "$rows" | jq -c '.tasks[] | select(.id == "short-text")')"
+  printf '%s' "$rows" | jq -e --arg b "$long_body" --arg t "$long_title" '.tasks[] | select(.id == "long-text") | .note == $b and .title == $t' >/dev/null \
+    || fail "a long body or title kept the listing cut: $(printf '%s' "$rows" | jq -c '.tasks[] | select(.id == "long-text")')"
+  printf '%s' "$rows" | jq -e '.tasks[] | select(.id == "no-body") | .note == "" and .kind != null and .repo == "r" and .state == "queued"' >/dev/null \
+    || fail "a task with no body lost a field: $(printf '%s' "$rows" | jq -c '.tasks[] | select(.id == "no-body")')"
+  pass "a title or body with commas, quotes, or newlines is collected whole, cut or not"
+}
+
+test_a_cut_task_whose_show_call_fails_keeps_its_row_from_the_listing() {
+  local home rows fakebin real
   command -v tasks-axi >/dev/null 2>&1 || { pass "skipped: tasks-axi not found"; return 0; }
   home=$(make_backlog_home show-fails)
+  printf 'Long line %s.\n' $(seq 1 80) > "$home/long.txt"
   (cd "$home" && tasks-axi add good-task "Good task" --repo r >/dev/null \
-    && tasks-axi add broken-task "Broken, task" --repo r >/dev/null) || fail "could not create the tasks"
+    && tasks-axi add broken-task "Broken, task" --repo r --body-file "$home/long.txt" >/dev/null) || fail "could not create the tasks"
   fakebin="$home/fakebin"; real=$(command -v tasks-axi)
   cat > "$fakebin/tasks-axi" <<SH
 #!/usr/bin/env bash
@@ -292,11 +329,58 @@ exec "$real" "\$@"
 SH
   chmod +x "$fakebin/tasks-axi"
   write_recap "$home" '{}'
-  out=$(publish_real "$home") || fail "publish failed: $out"
-  tail -1 "$(log_of "$home")" | jq -e '(.tasks | sort) == ["broken-task","good-task"]
-    and .revisions["broken-task"].title == "Broken, task" and .revisions["broken-task"].state == "queued" and .warnings == []' >/dev/null \
-    || fail "a failed show call dropped the task or its home: $(tail -1 "$(log_of "$home")")"
-  pass "a task whose show call fails keeps its row from the listing"
+  rows=$(collect_real "$home")
+  printf '%s' "$rows" | jq -e '(.tasks | map(.id) | sort) == ["broken-task","good-task"]
+    and (.tasks[] | select(.id == "broken-task") | .title == "Broken, task" and .state == "queued")
+    and .warnings == []' >/dev/null \
+    || fail "a failed show call dropped the task or its home: $rows"
+  pass "a cut task whose show call fails keeps its row from the listing"
+}
+
+test_a_backlog_is_read_in_one_listing_and_only_cut_tasks_are_shown() {
+  local home calls
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skipped: tasks-axi not found"; return 0; }
+  home=$(make_backlog_home read-count)
+  printf 'Long line %s.\n' $(seq 1 80) > "$home/long.txt"
+  (cd "$home" && tasks-axi add short-a "Short A" --repo r --body "tiny" >/dev/null \
+    && tasks-axi add short-b "Short B" --repo r >/dev/null \
+    && tasks-axi add cut-c "Cut C" --repo r --body-file "$home/long.txt" >/dev/null) || fail "could not create the tasks"
+  cat > "$home/fakebin/tasks-axi" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$home/axi-calls.log"
+exec "$(command -v tasks-axi)" "\$@"
+SH
+  chmod +x "$home/fakebin/tasks-axi"
+  write_recap "$home" '{}'
+  collect_real "$home" >/dev/null
+  calls=$(cat "$home/axi-calls.log")
+  assert_equals "1" "$(printf '%s\n' "$calls" | grep -c '^list ')" "one listing reads the whole backlog"
+  assert_equals "1" "$(printf '%s\n' "$calls" | grep -c '^show ')" "only the cut task is shown"
+  assert_contains "$calls" "show cut-c --full" "the cut task is the one shown in full"
+  pass "a backlog is read in one listing and only a cut task is shown in full"
+}
+
+test_a_collection_cache_makes_a_second_collect_read_no_backlog() {
+  local home first calls
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skipped: tasks-axi not found"; return 0; }
+  home=$(make_backlog_home collect-cache)
+  (cd "$home" && tasks-axi add cached-a "Cached A" --repo r >/dev/null) || fail "could not create the task"
+  cat > "$home/fakebin/tasks-axi" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$home/axi-calls.log"
+exec "$(command -v tasks-axi)" "\$@"
+SH
+  chmod +x "$home/fakebin/tasks-axi"
+  write_recap "$home" '{}'
+  first=$(collect_real "$home")
+  calls=$(wc -l < "$home/axi-calls.log")
+  # Same cache file, so this run must not touch the backlog; a task added now stays unseen.
+  (cd "$home" && "$(command -v tasks-axi)" add cached-b "Cached B" --repo r >/dev/null) || fail "could not add the second task"
+  home_run "$home" env -u FM_RECAP_COLLECT_FILE FM_CONFIG_OVERRIDE="$home/config" \
+    FM_RECAP_COLLECT_CACHE="$home/collected.json" "$PUBLISH" check "$home/recap.json" >/dev/null 2>&1 || true
+  assert_equals "$calls" "$(wc -l < "$home/axi-calls.log")" "the cached collect made no tasks-axi call"
+  assert_equals "$first" "$(cat "$home/collected.json")" "the cache keeps the first collection"
+  pass "a collection cache makes the second collect read no backlog"
 }
 
 test_publish_builds_the_board_while_away_mode_is_active() {
@@ -3311,7 +3395,10 @@ fm_test_run \
   test_a_backlog_task_without_a_recap_line_shows_in_open_without_a_recap_badge \
   test_second_mate_queued_in_flight_and_held_tasks_show_in_open \
   test_a_listing_that_hits_the_limit_is_read_again_in_full \
-  test_a_task_whose_show_call_fails_keeps_its_row_from_the_listing \
+  test_a_title_or_body_with_commas_quotes_or_newlines_is_collected_whole \
+  test_a_cut_task_whose_show_call_fails_keeps_its_row_from_the_listing \
+  test_a_backlog_is_read_in_one_listing_and_only_cut_tasks_are_shown \
+  test_a_collection_cache_makes_a_second_collect_read_no_backlog \
   test_publish_builds_the_board_while_away_mode_is_active \
   test_a_backlog_change_without_a_publish_creates_no_iteration \
   test_only_changed_tasks_get_a_revision \

@@ -5,7 +5,8 @@
 # publication is one iteration in an append-only log, each backlog task is one
 # ticket, and a task gets a new revision only when its stored fields changed.
 # The backlogs stay the system of record: this command reads tasks through
-# bin/fm-bearings-snapshot.sh --json and bin/fm-tasks-axi.sh, never from a
+# bin/fm-bearings-snapshot.sh --json and bin/fm-tasks-axi.sh (one listing per
+# home, plus a full read of each task whose listed text was cut), never from a
 # backlog file, and makes no Jira call.
 #
 # The board is a read-only report surface, so publish and refresh build it while
@@ -227,6 +228,9 @@
 # JSON file of the shape { "tasks": [...], "warnings": [...] }.
 # FM_RECAP_CONTEXT_GATE=off (tests only) skips the task context gate, so the many
 # fixtures that publish tasks with a one-word summary need no padding.
+# FM_RECAP_COLLECT_CACHE names a file that holds one collection for the length of a
+# run: the first collect fills it and a later collect reads it. bin/fm-board-item.sh
+# sets it so its strict check and its publish share one backlog read.
 # FM_RECAP_LIST_LIMIT (tests only) replaces the first listing limit of 1000. A
 # listing that still reports `count: N of M total` is read again at M.
 set -eu
@@ -301,50 +305,81 @@ append_entry() {  # <entry-json>
 
 # --- backlog collection -------------------------------------------------------
 
-# Parse the `key: value` block of `tasks-axi show --full` into a JSON object.
-# Quoted values are JSON strings, bare values are plain text.
-task_from_show() {  # <show-output>
-  printf '%s\n' "$1" | jq -R -s '
-    split("\n")
-    | map(select(test("^  [a-z_]+: ")) | capture("^  (?<k>[a-z_]+): (?<v>.*)$"))
-    | map({key: .k, value: (.v as $s | ((try ($s | fromjson | select(type == "string")) catch null) // $s))})
-    | from_entries'
+# The listing fields collect_home needs beyond id, state, kind, repo, and title.
+# One `list --fields` call returns them for every task, where one `show --full`
+# per task re-reads the whole backlog each time.
+LIST_FIELDS=blocked_by,body,held,hold_kind,hold_reason,hold_until,links
+
+# tasks-axi cuts a long cell in a listing and appends this marker. Only `show
+# --full` returns the whole text, so a cut row is read again that way.
+CUT_MARKER='\n\.\.\. \(truncated, [0-9]+ chars total - use show '
+
+# The `tasks-axi list --fields` table on stdin as one JSON array of row objects.
+# The table has one line per task, so a multi-line body arrives as a quoted "\n"
+# escape. A quoted cell is a JSON string, which covers a comma, a quote, or a
+# newline inside a title or body, and a bare cell is plain text. Cells split on
+# commas outside quotes.
+parse_listing() {
+  jq -R -s -c '
+    def cell: ((try (fromjson | select(type == "string")) catch null) // .);
+    split("\n") as $lines
+    | ($lines | map(test("^tasks\\[[0-9]+\\]\\{.*\\}:$")) | index(true)) as $at
+    | if $at == null then [] else
+        ($lines[$at] | capture("\\{(?<f>.*)\\}").f | split(",")) as $names
+        # Rows are the indented lines after the header. The help block that follows
+        # starts at a line with no indent, which ends them.
+        | [($lines[($at + 1):] | (map(test("^  ")) | index(false)) as $n | .[:($n // length)])[]
+          | ltrimstr("  ")
+          | [scan("(\"(?:[^\"\\\\]|\\\\.)*\"|[^,]*)(?:,|$)") | .[0] | cell] as $cells
+          | [$names, $cells[:($names | length)]] | transpose | map({key: .[0], value: .[1]}) | from_entries]
+      end'
+}
+
+# The `key: value` blocks of one or more `tasks-axi show --full` outputs on stdin
+# as one JSON array of objects. Quoted values are JSON strings, bare values are
+# plain text.
+shows_to_objects() {
+  jq -R -s -c '
+    split("task:\n") | map(select(length > 0)
+      | split("\n")
+      | map(select(test("^  [a-z_]+: ")) | capture("^  (?<k>[a-z_]+): (?<v>.*)$"))
+      | map({key: .k, value: (.v as $s | ((try ($s | fromjson | select(type == "string")) catch null) // $s))})
+      | from_entries)'
 }
 
 # One home's tasks as a JSON array, or nothing and a failure when its backlog
-# cannot be read through tasks-axi. Every listed task becomes a row: a task whose
-# show call fails or cannot be parsed keeps the id, state, kind, repo, and title
-# the listing gave, so one unreadable task never hides the rest of its home.
+# cannot be read through tasks-axi. Every listed task becomes a row: a cut task
+# whose show call fails or cannot be parsed keeps the cells the listing gave, so
+# one unreadable task never hides the rest of its home.
 collect_home() {  # <home-name> <home-dir> <snapshot-prs-json>
-  local name=$1 dir=$2 prs=$3 listing total line id base show parsed task rows='[]'
-  local row_re='^[[:space:]]{2}([A-Za-z0-9._-]+),([^,]*),([^,]*),([^,]*),(.*)$'
+  local name=$1 dir=$2 prs=$3 listing total rows tmp shown
   local run=(env)
   if [ "$name" != main ]; then
     run+=(-u FM_DATA_OVERRIDE -u FM_STATE_OVERRIDE "FM_HOME=$dir")
   fi
-  listing=$("${run[@]}" "$SCRIPT_DIR/fm-tasks-axi.sh" list --limit "${FM_RECAP_LIST_LIMIT:-1000}" 2>/dev/null) || return 1
+  listing=$("${run[@]}" "$SCRIPT_DIR/fm-tasks-axi.sh" list --limit "${FM_RECAP_LIST_LIMIT:-1000}" --fields "$LIST_FIELDS" 2>/dev/null) || return 1
   # A capped listing says `count: N of M total`; read it again at M so no task is cut off.
   total=$(printf '%s\n' "$listing" | sed -n 's/^count: [0-9]* of \([0-9][0-9]*\) total.*/\1/p' | head -1)
   if [ -n "$total" ]; then
-    listing=$("${run[@]}" "$SCRIPT_DIR/fm-tasks-axi.sh" list --limit "$total" 2>/dev/null) || return 1
+    listing=$("${run[@]}" "$SCRIPT_DIR/fm-tasks-axi.sh" list --limit "$total" --fields "$LIST_FIELDS" 2>/dev/null) || return 1
   fi
-  while IFS= read -r line; do
-    [[ "$line" =~ $row_re ]] || continue
-    id=${BASH_REMATCH[1]}
-    base=$(jq -c -n --arg id "$id" --arg state "${BASH_REMATCH[2]}" --arg kind "${BASH_REMATCH[3]}" \
-      --arg repo "${BASH_REMATCH[4]}" --arg title "${BASH_REMATCH[5]}" '
-      {id: $id, state: $state, kind: $kind, repo: $repo,
-       title: ((try ($title | fromjson | select(type == "string")) catch null) // $title)}') || return 1
-    parsed='{}'
-    if show=$("${run[@]}" "$SCRIPT_DIR/fm-tasks-axi.sh" show "$id" --full 2>/dev/null </dev/null); then
-      parsed=$(task_from_show "$show") || parsed='{}'
-    fi
-    task=$(jq -c -n --argjson base "$base" --argjson shown "$parsed" '
-      $base + (if ($shown | type) == "object" and (($shown.id // "") != "") then $shown else {} end)') || return 1
-    rows=$(jq -c --arg home "$name" --argjson t "$task" --argjson prs "$prs" '
-      def clean($v; $none): if ($v == null) or ($v == "-") or ($v == $none) then "" else $v end;
-      def url($re): ((($t.links // "") | [scan("https?://[^\\s,]+")] | map(select(test($re))) | first) // "");
-      . + [{
+  rows=$(printf '%s\n' "$listing" | parse_listing) || return 1
+  # The show calls only read, so they run side by side; each one is a process start.
+  tmp=$(mktemp -d) || return 1
+  jq -r --arg re "$CUT_MARKER" '.[] | select(any(.[]; type == "string" and test($re))) | .id
+    | select(test("^[A-Za-z0-9._-]+$"))' <<< "$rows" \
+    | tr '\n' '\0' \
+    | FM_RECAP_SHOW_DIR=$tmp xargs -0 -n1 -P8 "${run[@]}" sh -c \
+        'exec "$0" show "$1" --full > "$FM_RECAP_SHOW_DIR/t-$1" 2>/dev/null </dev/null' "$SCRIPT_DIR/fm-tasks-axi.sh" || true
+  shown=$(cat "$tmp"/t-* 2>/dev/null | shows_to_objects) || shown='[]'
+  rm -rf -- "$tmp"
+  [ -n "$shown" ] || shown='[]'
+  jq -c --arg home "$name" --argjson prs "$prs" --argjson shown "$shown" '
+    def clean($v; $none): if ($v == null) or ($v == "-") or ($v == $none) then "" else $v end;
+    ($shown | map(select((.id // "") != "") | {key: .id, value: .}) | from_entries) as $full
+    | map(. + ($full[.id] // {}) | select((.id // "") != "") | . as $t
+      | def url($re): ((($t.links // "") | [scan("https?://[^\\s,]+")] | map(select(test($re))) | first) // "");
+      {
         id: $t.id,
         key: (if $home == "main" then $t.id else ($home + ":" + $t.id) end),
         home: $home,
@@ -361,13 +396,23 @@ collect_home() {  # <home-name> <home-dir> <snapshot-prs-json>
           | if $u != "" then $u else (($prs[$t.id]) // "") end),
         issue_url: url("/(issues|browse)/"),
         note: ($t.body // "")
-      }]' <<< "$rows") || return 1
-  done <<< "$listing"
-  printf '%s\n' "$rows"
+      })' <<< "$rows" || return 1
 }
 
-# { tasks: [...], warnings: [...] } from every readable backlog.
+# { tasks: [...], warnings: [...] } from every readable backlog. While
+# FM_RECAP_COLLECT_CACHE names a file, the first collection fills it and a later
+# one in the same run reads it back, so bin/fm-board-item.sh pays for one backlog
+# read when its check is followed by a publish.
 collect() {
+  local out
+  if [ -z "${FM_RECAP_COLLECT_CACHE:-}" ]; then collect_fresh; return; fi
+  if [ -s "$FM_RECAP_COLLECT_CACHE" ]; then cat -- "$FM_RECAP_COLLECT_CACHE"; return; fi
+  out=$(collect_fresh) || return 1
+  printf '%s\n' "$out" > "$FM_RECAP_COLLECT_CACHE" || return 1
+  printf '%s\n' "$out"
+}
+
+collect_fresh() {
   local snapshot prs warnings tasks='[]' rows line today
   if [ -n "${FM_RECAP_COLLECT_FILE:-}" ]; then
     jq -c . "$FM_RECAP_COLLECT_FILE" || fail "cannot read the collect file"
