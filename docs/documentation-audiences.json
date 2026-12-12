@@ -1194,6 +1194,10 @@
       "audience": "agent-runtime"
     },
     {
+      "path": ".agents/skills/internal-tickets/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": "openspec/changes/archive/2026-11-12-board-chip-layout/proposal.md",
       "audience": "maintainer-architecture"
     },
