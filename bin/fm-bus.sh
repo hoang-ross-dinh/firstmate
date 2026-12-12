@@ -426,11 +426,14 @@ agent_install() {
 agent_remove() {
   local plist
   plist=$(agent_plist)
-  [ "$(bus_os)" = Darwin ] || return 0
-  if command -v launchctl >/dev/null 2>&1 && agent_loaded; then
+  # The plist is the record that this home ever had an agent, so a home that never
+  # did (a server, a git client) makes no launchctl call at all.
+  [ "$(bus_os)" = Darwin ] && [ -f "$plist" ] || return 0
+  if agent_loaded; then
     launchctl_cmd bootout "gui/$(id -u)/$(agent_label)" >/dev/null 2>&1 || die 4 "launchctl could not unload $(agent_label)"
   fi
-  if [ -f "$plist" ]; then rm -f "$plist"; echo "agent: removed $(agent_label)"; fi
+  rm -f "$plist"
+  echo "agent: removed $(agent_label)"
 }
 
 cmd_ensure_agent() {
