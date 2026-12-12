@@ -1482,6 +1482,10 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": ".agents/skills/remote-bus/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": ".agents/skills/stow-cluster/SKILL.md",
       "audience": "agent-runtime"
     },
