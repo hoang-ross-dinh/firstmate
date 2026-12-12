@@ -9,7 +9,9 @@
 #
 # Processes, in start order: session (the firstmate session), bus (fm-bus.sh
 # serve), listener (fm-bus.sh listen), board (the Recap board) and forwards
-# (the tailnet forwards of the bus and the board). docs/box-recovery.md owns the
+# (the tailnet forwards of the bus and the board). The bus and the listener count
+# as up while the systemd unit fm-bus@serve or fm-bus@listen is active, and start
+# then launches nothing for them. docs/box-recovery.md owns the
 # runbook and the config contract.
 #
 # Config: ${FM_HOME:-<repo root>}/config/box-recovery, or the file named by
@@ -43,6 +45,16 @@ die() {
   exit 2
 }
 
+# A systemd unit that runs the bus (docs/remote-message-bus-setup.md) owns the
+# process, so the tmux session below is only the fallback for a box with no unit.
+# `activating` counts as running: Restart=always spends the delay between two
+# attempts in that state, and calling it down would start a second service on
+# the same port. `systemctl is-active` queries the system manager, and a missing
+# systemctl or an unknown unit prints nothing, which reads as not running.
+unit_running() {  # <instance>: shell text, exit 0 while fm-bus@<instance> runs
+  printf 'case $(systemctl is-active fm-bus@%s 2>/dev/null) in active|activating) true ;; *) false ;; esac' "$1"
+}
+
 # Defaults cover only what firstmate itself ships (bus, listener) and the
 # Tailscale forwards. Each long-running process gets its own detached tmux
 # session so a boot-time unit can exit while the process keeps running and an
@@ -50,10 +62,12 @@ die() {
 default_cmd() {  # <process> <check|start>
   case "$1.$2" in
     session.check) echo 'tmux has-session -t =firstmate' ;;
-    bus.check) echo 'tmux has-session -t =fm-box-bus' ;;
-    bus.start) echo 'tmux new-session -d -s fm-box-bus "$FM_ROOT/bin/fm-bus.sh" serve' ;;
-    listener.check) echo 'tmux has-session -t =fm-box-listener' ;;
-    listener.start) echo 'tmux new-session -d -s fm-box-listener "$FM_ROOT/bin/fm-bus.sh" listen' ;;
+    bus.check) echo "$(unit_running serve) || tmux has-session -t =fm-box-bus" ;;
+    # The start command repeats the unit test: the unit can become active
+    # between the check and this line, and it must still never launch a second one.
+    bus.start) echo "$(unit_running serve) || tmux new-session -d -s fm-box-bus \"\$FM_ROOT/bin/fm-bus.sh\" serve" ;;
+    listener.check) echo "$(unit_running listen) || tmux has-session -t =fm-box-listener" ;;
+    listener.start) echo "$(unit_running listen) || tmux new-session -d -s fm-box-listener \"\$FM_ROOT/bin/fm-bus.sh\" listen" ;;
     board.check) echo 'exec 3<>/dev/tcp/127.0.0.1/3000' ;;
     # The forwards listen on the tailnet only: `tailscale serve`, never funnel.
     forwards.check) echo 'tailscale serve status | grep -Eq "(localhost|127.0.0.1):8443" && tailscale serve status | grep -Eq "(localhost|127.0.0.1):3000"' ;;

@@ -135,6 +135,148 @@ test_units_print_systemd_and_cron_text_for_start() {
   pass "units print systemd and cron text for start"
 }
 
+# --- the bus under systemd ----------------------------------------------------
+# These cases use the DEFAULT bus and listener commands, so the config names only
+# the other three processes. A fake systemctl and tmux sit first on PATH: the real
+# ones are never reached, whatever this host runs.
+
+# unit_box: a box whose bus and listener use the shipped defaults. A unit state
+# lives in $S/unit-<instance>; when $S/unit-<instance>.seq exists its first line
+# is taken per call (the last line stays), to move a unit between two calls.
+unit_box() {  # <name>: sets BOX, CONF, S and FAKE
+  BOX="$TMP_ROOT/$1"
+  S="$BOX/proc"
+  CONF="$BOX/box-recovery"
+  FAKE="$BOX/fakebin"
+  mkdir -p "$S" "$FAKE"
+  : > "$CONF"
+  local p
+  for p in session board forwards; do
+    {
+      echo "$p.check=test -f $S/$p.up"
+      echo "$p.start=touch $S/$p.up"
+    } >> "$CONF"
+  done
+  touch "$S/session.up" "$S/board.up" "$S/forwards.up"
+  cat > "$FAKE/systemctl" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "$S/systemctl.log"
+[ "\$1" = is-active ] || exit 64
+u=\${2#fm-bus@}
+if [ -s "$S/unit-\$u.seq" ]; then
+  state=\$(head -n1 "$S/unit-\$u.seq")
+  [ "\$(wc -l < "$S/unit-\$u.seq")" -le 1 ] || sed -i.bak 1d "$S/unit-\$u.seq"
+elif [ -s "$S/unit-\$u" ]; then
+  state=\$(cat "$S/unit-\$u")
+else
+  state=inactive
+fi
+echo "\$state"
+[ "\$state" = active ]
+SH
+  cat > "$FAKE/tmux" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "$S/tmux.log"
+case "\$1" in
+  has-session) test -f "$S/tmux-\${3#=}" ;;
+  new-session) touch "$S/tmux-\$4" ;;
+esac
+SH
+  chmod +x "$FAKE/systemctl" "$FAKE/tmux"
+}
+
+unit_run() {  # <args...>
+  env PATH="$FAKE:$PATH" FM_HOME="$BOX" FM_BOX_RECOVER_CONF="$CONF" FM_BOX_RECOVER_SETTLE=0 \
+    FM_BOX_RECOVER_LOCK="$BOX/lock" "$SCRIPT" "$@" 2>&1
+}
+
+test_an_active_bus_unit_counts_as_running_and_start_launches_nothing() {
+  local out rc=0
+  unit_box unit-active
+  echo active > "$S/unit-serve"
+  echo active > "$S/unit-listen"
+  out=$(unit_run status) || rc=$?
+  expect_code 0 "$rc" "active units must pass status"
+  assert_contains "$out" "bus: up" "the active serve unit is the bus"
+  assert_contains "$out" "listener: up" "the active listen unit is the listener"
+  out=$(unit_run start) || rc=$?
+  expect_code 0 "$rc" "start must pass with both units active"
+  assert_absent "$S/tmux.log" "a second service must not be started beside an active unit"
+  assert_grep "is-active fm-bus@serve" "$S/systemctl.log" "the serve unit name"
+  assert_grep "is-active fm-bus@listen" "$S/systemctl.log" "the listen unit name"
+  assert_no_regex '^(start|stop|restart|enable|disable|daemon-reload)' "$S/systemctl.log" "the script only asks, it never changes a unit"
+  pass "an active bus unit counts as running and start launches nothing"
+}
+
+test_an_activating_bus_unit_is_not_started_twice() {
+  local out rc=0
+  unit_box unit-activating
+  echo activating > "$S/unit-serve"
+  echo activating > "$S/unit-listen"
+  out=$(unit_run start) || rc=$?
+  expect_code 0 "$rc" "units in a restart delay must pass start"
+  assert_contains "$out" "bus: up" "activating counts as running"
+  assert_absent "$S/tmux.log" "an activating unit must not get a second service"
+  pass "an activating bus unit is not started twice"
+}
+
+test_a_bus_unit_that_is_not_running_falls_back_to_the_tmux_service() {
+  local out state
+  for state in inactive failed deactivating unknown; do
+    unit_box "unit-$state"
+    echo "$state" > "$S/unit-serve"
+    echo "$state" > "$S/unit-listen"
+    out=$(unit_run status) || true
+    assert_contains "$out" "bus: down" "a $state unit is not running"
+    assert_contains "$out" "listener: down" "a $state unit is not running"
+  done
+  unit_box unit-fallback
+  out=$(unit_run start) || fail "start must pass when the fallback launches"
+  assert_grep "new-session -d -s fm-box-bus" "$S/tmux.log" "the tmux fallback starts the bus"
+  assert_grep "new-session -d -s fm-box-listener" "$S/tmux.log" "the tmux fallback starts the listener"
+  assert_contains "$out" "bus: up" "the fallback service reports up"
+  out=$(unit_run start)
+  assert_equals 2 "$(grep -c new-session "$S/tmux.log")" "a second start launches nothing more"
+  pass "a bus unit that is not running falls back to the tmux service"
+}
+
+test_a_running_tmux_service_stays_up_without_a_unit() {
+  local out rc=0
+  unit_box unit-tmux
+  touch "$S/tmux-fm-box-bus" "$S/tmux-fm-box-listener"
+  out=$(unit_run status) || rc=$?
+  expect_code 0 "$rc" "running tmux services must pass status"
+  assert_contains "$out" "bus: up" "the tmux bus is still recognised"
+  unit_run start >/dev/null || true
+  assert_no_grep "new-session" "$S/tmux.log" "an up tmux service is not launched again"
+  pass "a running tmux service stays up without a unit"
+}
+
+test_a_unit_that_turns_active_after_the_check_is_not_doubled() {
+  local out rc=0
+  unit_box unit-race
+  # First call (the check) sees the unit down, every later call sees it active:
+  # the start command itself must repeat the unit test and launch nothing.
+  printf 'inactive\nactive\n' > "$S/unit-serve.seq"
+  printf 'inactive\nactive\n' > "$S/unit-listen.seq"
+  out=$(unit_run start) || rc=$?
+  expect_code 0 "$rc" "start must pass when the unit comes up meanwhile"
+  assert_absent "$S/tmux-fm-box-bus" "no second bus beside the unit that just started"
+  assert_absent "$S/tmux-fm-box-listener" "no second listener beside the unit that just started"
+  assert_contains "$out" "bus: up" "the unit is reported as the running bus"
+  pass "a unit that turns active after the check is not doubled"
+}
+
+test_an_operator_line_still_replaces_the_unit_default() {
+  local out
+  unit_box unit-override
+  echo active > "$S/unit-serve"
+  echo "bus.check=test -f $S/bus.up" >> "$CONF"
+  out=$(unit_run status) || true
+  assert_contains "$out" "bus: down" "an operator check line replaces the default, unit included"
+  pass "an operator line still replaces the unit default"
+}
+
 fm_test_run \
   test_status_reports_each_process_and_exits_1_when_one_is_down \
   test_start_starts_only_what_is_down_and_a_second_run_starts_nothing \
@@ -143,4 +285,10 @@ fm_test_run \
   test_a_command_that_exposes_a_port_is_refused_and_not_run \
   test_a_running_start_blocks_a_second_one_and_a_dead_lock_is_taken_over \
   test_config_is_parsed_not_executed \
-  test_units_print_systemd_and_cron_text_for_start
+  test_units_print_systemd_and_cron_text_for_start \
+  test_an_active_bus_unit_counts_as_running_and_start_launches_nothing \
+  test_an_activating_bus_unit_is_not_started_twice \
+  test_a_bus_unit_that_is_not_running_falls_back_to_the_tmux_service \
+  test_a_running_tmux_service_stays_up_without_a_unit \
+  test_a_unit_that_turns_active_after_the_check_is_not_doubled \
+  test_an_operator_line_still_replaces_the_unit_default
