@@ -1418,6 +1418,22 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "openspec/changes/archive/2026-12-12-bus-wake-and-daemons/design.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-bus-wake-and-daemons/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-bus-wake-and-daemons/specs/remote-message-bus/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-bus-wake-and-daemons/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "openspec/changes/archive/2026-12-12-devbox-two-way-bus/proposal.md",
       "audience": "maintainer-architecture"
     },
