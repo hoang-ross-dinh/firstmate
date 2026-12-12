@@ -2,7 +2,7 @@
 
 The remote message bus connects a client home and a server home that cannot reach each other directly.
 It carries messages only.
-Product code never goes into the bus, and no message holds a credential or token.
+A message may hold any content except a credential or token.
 `bin/fm-bus.sh` is the front door and owns the commands, the config, the on and off switch and the limits.
 Its header owns the exact output formats.
 [Remote message bus setup](remote-message-bus-setup.md) is the step-by-step guide to set up each transport.
@@ -25,7 +25,7 @@ A transport exits with a clear message for a verb it does not support.
   `fm-bus.sh certs` creates a key and a certificate and prints only the public certificate path.
 - `git` is `bin/bus-transports/git.sh`.
   A private git repository, the bus remote, is the only channel.
-  Keep the bus repository private and never mirror it to a public host.
+  The bus remote must be a private company repository. Never mirror it to a public host.
   The adapter name `git` of the event runner is the monitoring source of this transport.
   `bin/fm-procevent-git.sh` only forwards to it.
 
@@ -82,12 +82,6 @@ A receiver dispatches like this:
 The name is a label, never a command.
 A receiver never runs the body, the name or any part of the message as a shell string.
 The bus carries messages only, and it never carries a command for the other host to run.
-
-## Personal data
-
-A finding sent on the bus summarizes customer personal data. It never copies it row by row.
-Send counts, ranges and identifiers of a kind, and keep the rows on the machine that holds them.
-`send` cannot prove a body is free of personal data, so the sender checks.
 
 ## Git protocol
 
@@ -173,7 +167,6 @@ These duties belong to the firstmate that runs as the server.
 - Write every task event only to the `out` branch of that task's pair.
 - When a box-wide problem occurs, such as an expired login, a full disk or a denied network host, push `blocked` to the `out` branch of every active pair.
 - Open product review requests as drafts, never mark one ready, and never merge.
-- Put no product code in the bus repository.
 - Follow the normal firstmate dispatch workflow, with no bus-specific worker cap.
 
 ## Daemons and idle wake

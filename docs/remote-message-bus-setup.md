@@ -15,7 +15,7 @@ The bus carries messages between two firstmate homes that cannot reach each othe
 The client home is on the laptop and sends tasks.
 The server home is on the box and does the work.
 The bus carries messages only.
-It never carries product code and it never carries a credential.
+It never carries a credential or token.
 
 A pair is one client home and one server home.
 A pair has a name, here `alpha`.
@@ -619,8 +619,6 @@ Exit codes: 0 success, 1 `get` found no value, 2 usage or config error, 3 refuse
   The guard in `send` is a backstop, so never put a secret in a body.
 - The service binds `127.0.0.1` only.
   Never use Funnel and never bind `0.0.0.0` or a public address.
-- The git bus repository stays private.
+- The git bus repository is a private company repository.
   The git remote holds no password or token.
-- The bus carries no product code.
-  Reference code and tickets by name or link.
 - `config/fmbus` is not copied into any other home.
