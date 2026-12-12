@@ -14,13 +14,16 @@ For each home in the list, the snapshot holds:
 
 - every regular file directly in `data/`, of any type. This covers the backlog, the memory files, the archives and the recap files.
 - `data/fmbus/`, the bus state, whole.
-- in every other `data/` folder (the task folders), only `*.md` and `*.json` files. Reports, briefs and metadata live there.
+- in every other `data/` folder (the task folders), only `*.md`, `*.json`, `*.py`, `*.sh`, `*.yaml`, `*.yml`, `*.java` and `*.bak` files, and any file named `req.txt`. Reports, briefs, metadata and small scripts live there.
 - `config/`.
+- from `state/`, only `branch-outcomes.jsonl` and the files under `terminal-outcomes/`, which hold the finished-work history.
 
-It holds no `projects/` and no `state/`.
-A task-folder `.log`, `.txt`, `.jar`, `.py`, `.crt` or `.bak` file is left out, and so is an installed package.
+It holds no `projects/` and no other part of `state/`.
+A task-folder `.log`, `.class`, `.jar`, `.crt` or other `.txt` file is left out.
+Any path under a package-install directory in a task folder is left out too: `site-packages`, `dist-packages`, `node_modules`, `.venv`, `venv`, `__pycache__`, `*.dist-info` and `*.egg-info`.
+Installed packages are mostly small `.py` files, so the folder rule is what keeps them out.
 The script counts the left-out files on stderr and does not list them.
-A file over 1 MB is skipped and listed on stderr, except a file directly in `data/` and a file in `data/fmbus/`.
+A file over 1 MB is skipped and listed on stderr, except a file directly in `data/`, a file in `data/fmbus/` and the two `state/` history paths.
 A backlog that lives in a beads store is not in the snapshot, because the box keeps its own beads store.
 
 These path classes never enter the snapshot:

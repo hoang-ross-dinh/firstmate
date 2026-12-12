@@ -18,10 +18,14 @@
 # What is staged, per home (an allowlist: harness context only, no work files):
 #   data/<file>      every regular file directly in data/, of any type
 #   data/fmbus/      the bus state, whole
-#   data/<dir>/...   in every other folder of data/ (task folders), only *.md and *.json
+#   data/<dir>/...   in every other folder of data/ (task folders), only *.md, *.json,
+#                    *.py, *.sh, *.yaml, *.yml, *.java, *.bak and req.txt, never under a
+#                    package-install directory (site-packages, dist-packages,
+#                    node_modules, .venv, venv, __pycache__, *.dist-info, *.egg-info)
 #   config/          whole
-# A file over 1 MB is skipped and listed, except files directly in data/ and in
-# data/fmbus/. A file the allowlist leaves out is only counted, never listed.
+#   state/           only branch-outcomes.jsonl and terminal-outcomes/ (finished-work history)
+# A file over 1 MB is skipped and listed, except files directly in data/, in
+# data/fmbus/ and the state/ history files. A file the allowlist leaves out is only counted, never listed.
 # Forbidden path classes never enter the snapshot (bin/fm-stow-paths-lib.sh owns
 # the predicate and the classes: key-file, token-file, beads-folder,
 # beads-credential-key). Nested .git directories and symlinks are skipped too.
@@ -69,19 +73,34 @@ MAX_BYTES=1048576
 
 # True when the allowlist keeps a path. <rel> is relative to its home.
 # Task folders are the data/ subfolders other than fmbus/: they hold work files
-# (installed packages, logs, builds), so only their notes and reports are kept.
+# (logs, builds, installed packages), so only notes, reports and small scripts are kept.
 in_allowlist() {  # <path relative to its home>
   case $1 in
-    config/*|data/fmbus/*) return 0 ;;
-    data/*/*) case $1 in *.[Mm][Dd]|*.[Jj][Ss][Oo][Nn]) return 0 ;; esac; return 1 ;;
+    config/*|data/fmbus/*|state/branch-outcomes.jsonl|state/terminal-outcomes/*) return 0 ;;
+    data/*/*)
+      # Installed packages are mostly small .py files, so the extension rule alone
+      # would bring them back. Their directory names are the reliable signal.
+      case "/$1/" in
+        */site-packages/*|*/dist-packages/*|*/node_modules/*|*/.venv/*|*/venv/*|*/__pycache__/*) return 1 ;;
+        */*.dist-info/*|*/*.egg-info/*) return 1 ;;
+      esac
+      case ${1##*/} in
+        req.txt|*.[Mm][Dd]|*.[Jj][Ss][Oo][Nn]|*.[Pp][Yy]|*.[Ss][Hh]|*.[Yy][Aa][Mm][Ll]|*.[Yy][Mm][Ll]|*.[Jj][Aa][Vv][Aa]|*.[Bb][Aa][Kk]) return 0 ;;
+      esac
+      return 1 ;;
     data/*) return 0 ;;
   esac
   return 1
 }
 
-# True when the 1 MB cap does not apply: memory, backlog and bus state may be large.
+# True when the 1 MB cap does not apply: memory, backlog, bus state and the
+# finished-work history may be large.
 size_exempt() {  # <path relative to its home>
-  case $1 in data/fmbus/*) return 0 ;; data/*/*) return 1 ;; data/*) return 0 ;; esac
+  case $1 in
+    data/fmbus/*|state/branch-outcomes.jsonl|state/terminal-outcomes/*) return 0 ;;
+    data/*/*) return 1 ;;
+    data/*) return 0 ;;
+  esac
   return 1
 }
 
@@ -157,8 +176,9 @@ sync_stage() {
   mkdir -p "$STAGE/homes"
   for home in "${HOMES[@]}"; do
     name=${home##*/}
-    for src in data config; do
-      [ -d "$home/$src" ] || continue
+    # state/ is listed path by path: only the finished-work history is context.
+    for src in data config state/branch-outcomes.jsonl state/terminal-outcomes; do
+      [ -e "$home/$src" ] || continue
       dest=$STAGE/homes/$name
       # find prunes .beads and .git: a beads store can hold thousands of files
       # and none of them may be read, let alone copied.
