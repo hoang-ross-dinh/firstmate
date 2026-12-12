@@ -1416,6 +1416,30 @@
     {
       "path": "openspec/changes/archive/2026-12-12-devbox-two-way-bus/tasks.md",
       "audience": "maintainer-architecture"
+    },
+    {
+      "path": ".agents/skills/stow-cluster/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "docs/stow-cluster.md",
+      "audience": "operator-current"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-stow-cluster-skill/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-stow-cluster-skill/specs/stow-cluster-skill/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-stow-cluster-skill/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/stow-cluster-skill/spec.md",
+      "audience": "maintainer-architecture"
     }
   ]
 }
