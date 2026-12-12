@@ -214,62 +214,121 @@ The bus needs neither.
 
 ### 3.6 Start the service and the listeners
 
-`fm-bus.sh` has no `serve` or `listen` command.
-The transport script runs them, and it reads no config file.
-Export each `config/fmbus` key as `FMBUS_<KEY>`, then start the script.
-Pass `--home` so that `fm-bus.sh status` finds the process of this home.
+`fm-bus.sh run` is the foreground entry for both daemons.
+It reads `config/fmbus`, exports each key as `FMBUS_<KEY>`, sets `FM_BUS_INBOX` to the `fm-inbox.sh` next to it and starts the transport with `--home`.
+It needs no wrapper script.
+A supervisor keeps it running (section 3.7).
+You can also run it in a terminal to test a setup.
 
 1. On the box, start the service.
 
    ```bash
-   export FM_HOME=/srv/example/home
-   while IFS='=' read -r k v; do
-     case "$k" in ''|'#'*) continue ;; esac
-     export "FMBUS_$(printf %s "$k" | tr a-z A-Z)=$v"
-   done < "$FM_HOME/config/fmbus"
-   nohup python3 /srv/example/firstmate/bin/bus-transports/tailscale.py serve --home "$FM_HOME" \
-     >> /srv/example/home/state/fmbus-serve.log 2>&1 &
+   FM_HOME=/srv/example/home /srv/example/firstmate/bin/fm-bus.sh run serve
    ```
 
    The log shows `tailscale: serving https://127.0.0.1:8443`.
+   `run serve` needs `role=server`.
 
-2. On the box, start the listener with the same exports.
-
-   ```bash
-   nohup python3 /srv/example/firstmate/bin/bus-transports/tailscale.py listen --home "$FM_HOME" \
-     >> /srv/example/home/state/fmbus-listen.log 2>&1 &
-   ```
-
-3. On the laptop, export the client keys in the same way and start the listener.
+2. On the box, start the listener in a second terminal.
 
    ```bash
-   export FM_HOME=/Users/example/home
-   while IFS='=' read -r k v; do
-     case "$k" in ''|'#'*) continue ;; esac
-     export "FMBUS_$(printf %s "$k" | tr a-z A-Z)=$v"
-   done < "$FM_HOME/config/fmbus"
-   nohup python3 /Users/example/firstmate/bin/bus-transports/tailscale.py listen --home "$FM_HOME" \
-     >> /Users/example/home/state/fmbus-listen.log 2>&1 &
+   FM_HOME=/srv/example/home /srv/example/firstmate/bin/fm-bus.sh run listen
    ```
 
-The listener calls `bin/fm-inbox.sh` of the same checkout as the transport script.
-To use another inbox tool, export `FM_BUS_INBOX` with its path before you start the listener.
+3. On the laptop, `enable` already starts the listener (section 3.7).
+   To test by hand instead, run `FM_HOME=/Users/example/home /Users/example/firstmate/bin/fm-bus.sh run listen`.
 
-### 3.7 Keep the server running
+`run` refuses a home without `config/fmbus` (exit 2) and a home with `transport=git` (exit 3), because the git transport has no daemon.
+An `FM_BUS_INBOX` that you export yourself is kept.
+`run listen` keeps working after `disable` while tasks are open, so the home still hears their answers.
 
-The code has no supported way to keep the service and the listeners running.
-Nothing in the repository starts them again after a reboot or a crash.
-Use a supervisor of the box, such as a systemd user unit that runs the two commands of section 3.6.
-That mechanism is not part of the bus and was not run for this guide.
-To stop a process, run `kill <pid>` with the pid of that process.
-`disable` does not stop the processes.
+### 3.7 Keep the daemons running
+
+Each machine uses its own supervisor.
+Both only keep a process running.
+Neither starts a scheduled job.
+
+**Laptop: a launchd agent, installed by `enable`.**
+On macOS, `enable` of a tailscale client writes a user agent and loads it.
+The agent runs `fm-bus.sh run listen` with `RunAtLoad` and `KeepAlive`, so launchd starts it at login and starts it again after a crash.
+It has no interval, calendar or watch key.
+
+- The plist is `~/Library/LaunchAgents/com.example.firstmate-bus.<home folder name>.plist`.
+  It holds the absolute paths of this checkout and of the home.
+  The log is `state/fmbus-listen.log` of the home.
+- Two homes with the same folder name share one label.
+  `enable` refuses the second one while the first home still exists, so give each home a folder of its own.
+- A later `enable` with options writes the plist again and reloads the agent.
+  Run it after you move the home or the checkout.
+- `status` prints `agent: loaded <label>`, or `agent: not loaded <label>` with a `problem:` line.
+- A new session start loads a missing agent again and never restarts a loaded one, so a healthy stream is never cut.
+- `disable` removes the config and then unloads and removes the agent.
+  While tasks are open, `disable` keeps both, so the listener keeps reading until the tasks end.
+  Run `disable` again after they end.
+- On Linux, for a server role or for the git transport, `enable` installs nothing.
+
+**Box: two systemd system units, installed by hand.**
+Nothing in the repository installs them.
+Replace `box-user` and the paths, then copy each file to `/etc/systemd/system/`.
+
+`PrivateTmp=false` is required.
+The doorbell types into the tmux pane of the session, and the tmux socket of that user lives in `/tmp`.
+A private `/tmp` would hide it.
+Run the units as the user that owns the tmux session, and do not add `ProtectHome`.
+
+```ini
+# /etc/systemd/system/fm-bus-serve.service
+[Unit]
+Description=firstmate message bus service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=box-user
+Environment=FM_HOME=/srv/example/home
+ExecStart=/srv/example/firstmate/bin/fm-bus.sh run serve
+Restart=always
+RestartSec=2
+PrivateTmp=false
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```ini
+# /etc/systemd/system/fm-bus-listen.service
+[Unit]
+Description=firstmate message bus listener
+After=network-online.target fm-bus-serve.service
+Wants=network-online.target
+
+[Service]
+User=box-user
+Environment=FM_HOME=/srv/example/home
+ExecStart=/srv/example/firstmate/bin/fm-bus.sh run listen
+Restart=always
+RestartSec=2
+PrivateTmp=false
+
+[Install]
+WantedBy=multi-user.target
+```
+
+1. Run `sudo systemctl daemon-reload`.
+2. Run `sudo systemctl enable --now fm-bus-serve.service fm-bus-listen.service`.
+3. Run `fm-bus.sh status` as the box user.
+   It finds both processes by their command line.
+
+The units have no timer.
+`disable` does not stop them.
+To stop the bus on the box, run `sudo systemctl disable --now fm-bus-listen.service fm-bus-serve.service`.
 
 ### 3.8 Ring an idle session (doorbell)
 
 A note and a queued wake do not start a turn in an idle firstmate session.
 The doorbell types one fixed line into the tmux pane of that session after the listener saves a new note.
-Set it up on each side that must wake by itself: the box, the laptop, or both.
-The two sides use the same keys and the same code.
+Set it up on the box, where nobody types into the session.
+Do not set it on the laptop (see "The laptop sets no doorbell pane" below).
 The ring is best effort.
 It never blocks the note or the cursor, and the next typed turn drains the inbox anyway.
 
@@ -287,11 +346,10 @@ It never blocks the note or the cursor, and the next typed turn drains the inbox
      --doorbell-pane example-session:0.0 --doorbell-match firstmate
    ```
 
-   On the laptop, add the same two options to the client `enable` command of section 3.4.
    A later `enable` without these options keeps both lines.
-3. Restart the listener of that side.
+3. Restart the listener.
    The listener reads `config/fmbus` once at start, so a running listener keeps the old values.
-   Stop it with `kill <pid>` and start it again as in section 3.6.
+   On the box, run `sudo systemctl restart fm-bus-listen.service`.
 4. Run `fm-bus.sh status`.
    It prints `doorbell: example-session:0.0`.
 
@@ -308,6 +366,15 @@ It never holds a message id, kind or body.
 The listener has no busy check, because tmux gives no busy verdict.
 A session in the middle of a turn queues the line and reads it when the turn ends.
 A skipped ring leaves the note and the queued wake in place.
+
+#### The laptop sets no doorbell pane
+
+The laptop client setup in section 3.4 sets no `--doorbell-pane`, on purpose.
+A person types into the chat box of the laptop session, and a typed ring would land in the same box.
+The composer guard cannot see a draft in every terminal, so typed keys collide with the chat box and can submit or corrupt a half-written message.
+The laptop wakes another way.
+While `config/fmbus` is enabled, the supervision check reports that supervision is needed, so the Stop hook keeps the watcher armed in an idle home.
+The watcher then starts a turn for the queued wake, and nothing types into the chat box.
 
 ## 4. Git transport setup
 
@@ -492,7 +559,8 @@ They print `fm-bus: poll does not apply to transport=tailscale: the listener not
    It works only while the config file exists.
 3. To forget open tasks, run `disable --abandon`.
    On the tailscale transport it removes the config and leaves the state alone.
-4. After `disable` removes the config, stop the service and the listeners by hand (section 3.7).
+4. On the laptop, `disable` also removes the launchd agent when it removes the config.
+   On the box, stop the units by hand (section 3.7).
 5. To switch the transport, finish or abandon all open tasks.
    Then run `enable` with the new transport and its settings, on the client and on the server.
    While tasks are open the switch fails with `fm-bus: transport tailscale has open tasks: the home keeps reading it until they end, so the transport cannot change now` and exit 3.
@@ -509,8 +577,11 @@ Exit codes: 0 success, 1 `get` found no value, 2 usage or config error, 3 refuse
 | `fm-bus: the message bus is not configured (no <file>)`, exit 2 | `send` ran in a home with no config. | Run `enable`. |
 | `fm-bus: <file> is no longer read: rename it to <file> and add the line transport=git`, exit 2 | The home still has the old `config/gitbus`. | Rename it to `config/fmbus` and add `transport=git`. |
 | `fm-bus: enable needs --role and the settings of its transport`, exit 2 | `enable` with no argument ran with no config file. | Run the full `enable` command. |
-| `problem: the listener daemon is not running` | No listener process for this home. | Start it (section 3.6). |
-| `problem: the service is not running` | No service process for this home. | Start it (section 3.6). |
+| `problem: the listener daemon is not running` | No listener process for this home. | On the laptop, check `agent:` in `status` and run `enable` again. On the box, check `systemctl status fm-bus-listen.service` (section 3.7). |
+| `problem: the service is not running` | No service process for this home. | Check `systemctl status fm-bus-serve.service` (section 3.7). |
+| `agent: not loaded <label>` and `problem: the launchd agent is not loaded: run fm-bus.sh enable` | The agent was unloaded, or the load failed. A new session start also loads it. | Run `enable` again. `fm-bus: launchctl could not load <plist>` exits 4 and names the file. |
+| `fm-bus: the launchd label <label> belongs to the home <path>, which still exists: ...`, exit 3 | Two homes have the same folder name. | Give this home a folder name of its own. |
+| `fm-bus: transport=git has no daemon: ...`, exit 3 | `run` ran in a git transport home. | Use `fm-procevent-git.sh` and `poll` (section 4). |
 | `problem: the server did not answer ping`, `check: failed` | The service is down, the forward is missing, or the certificates do not match. | Check the service, `tailscale serve status` and the log. Check that the client holds the current `server.crt`. |
 | `tailscale: network step failed: [Errno 61] Connection refused`, then `tailscale: not delivered <id>, kept in the outbox`, exit 4 | The service is not reachable. The message is kept in the outbox. | Fix the connection and send again with the same `--id`. A repeat adds no second message. |
 | `problem: transport mismatch: this client uses <a> and its server uses <b>` | The two homes use different transports. | Enable both with the same transport. |
@@ -531,7 +602,7 @@ Exit codes: 0 success, 1 `get` found no value, 2 usage or config error, 3 refuse
 | Listener log: `stream ... broke: [SSL: SSLV3_ALERT_UNSUPPORTED_CERTIFICATE] ...` | The box uses its server certificate as a client certificate, because `client_cert` is unset. | Run `enable` again with `--client-cert` and `--client-key` (section 3.3). |
 | Listener log: `stream ... broke: [SSL: TLSV1_ALERT_UNKNOWN_CA] ...` | The service does not trust the certificate that the listener presents. | Check `--client-certs` and `server_cert`, then restart the service. |
 | Listener log: `stream ... broke: [Errno 2] No such file or directory: '...fm-inbox.sh'` | `FM_BUS_INBOX` names a file that does not exist. | Fix the path or unset the variable (section 3.6). |
-| `tailscale: config error: no FMBUS_* settings: run this through bin/fm-bus.sh`, exit 3 | The transport script ran with no `FMBUS_*` variables. | Export the keys first (section 3.6). |
+| `tailscale: config error: no FMBUS_* settings: run this through bin/fm-bus.sh`, exit 3 | The transport script ran with no `FMBUS_*` variables. | Start it with `fm-bus.sh run` (section 3.6). |
 | `tailscale: config error: FMBUS_<KEY> is not set`, exit 3 | A needed key is missing in `config/fmbus`. | Run `enable` again. |
 | Listener log: `tailscale: doorbell skipped: pane <target> does not exist` | `doorbell_pane` names no live pane, or the tmux server is down. | Run `tmux list-panes -a` and correct the key with `enable --doorbell-pane`. Restart the listener. |
 | Listener log: `tailscale: doorbell skipped: the composer of pane <target> is <state>, not empty` | The session holds a half-typed draft, or its composer is not recognized. | No action. The next typed turn drains the inbox. |

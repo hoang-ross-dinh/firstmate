@@ -176,6 +176,29 @@ These duties belong to the firstmate that runs as the server.
 - Put no product code in the bus repository.
 - Follow the normal firstmate dispatch workflow, with no bus-specific worker cap.
 
+## Daemons and idle wake
+
+The `tailscale` transport has two long-running processes: the service on the server and a listener on each side.
+`bin/fm-bus.sh run serve|listen` starts them in the foreground from `config/fmbus`, so a supervisor needs no wrapper script.
+The supervisors only keep a process running.
+None of them starts a scheduled job.
+
+| Side | Supervisor | Who sets it up |
+| --- | --- | --- |
+| Laptop (client, macOS) | A user launchd agent with `RunAtLoad` and `KeepAlive` that runs `run listen` | `fm-bus.sh enable` installs it, `disable` removes it, `status` reports it, session start loads it again when it is missing |
+| Box (server) | Two systemd system units with `Restart=always` and `PrivateTmp=false` | The operator, from the template in the [setup guide](remote-message-bus-setup.md#37-keep-the-daemons-running) |
+
+Session start never restarts a loaded agent, so a healthy stream is never cut.
+`disable` removes the agent with the config. While tasks are open it keeps both, so the listener keeps reading until they end.
+
+An idle session wakes in one of two ways.
+
+- The box rings a tmux pane: the listener types one fixed line after it saves a new note (`doorbell_pane`).
+  The box needs `PrivateTmp=false` because the ring uses the tmux socket of the session user.
+- The laptop sets no doorbell pane, because typed keys collide with the chat box of the person at the keyboard.
+  While `config/fmbus` is enabled, the supervision check reports that supervision is needed, so the Stop hook keeps the watcher armed and the watcher starts a turn for the queued wake.
+  Nothing types into the chat box.
+
 ## Limits
 
 - The credential guard in `send` refuses common token shapes and password assignments.
