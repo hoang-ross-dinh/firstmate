@@ -137,6 +137,15 @@ test_a_forbidden_path_is_refused_before_checkout() {
   pass "a forbidden path is refused before checkout"
 }
 
+test_library_files_named_credentials_are_not_refused() {
+  local r
+  new_world library
+  push_more home-a/data/task/venv/lib/credentials.py x
+  r=$(run "$SNAP2")
+  expect_code 0 "$(code "$r")" "a bare credential in a name is not a forbidden class"
+  pass "library files named credentials are not refused"
+}
+
 test_a_bad_sha_is_a_usage_error() {
   local r
   new_world usage
@@ -169,5 +178,6 @@ fm_test_run \
   test_missing_or_incomplete_config_fails_with_exit_3 \
   test_an_unreachable_remote_fails_with_exit_4_and_hides_the_url \
   test_a_forbidden_path_is_refused_before_checkout \
+  test_library_files_named_credentials_are_not_refused \
   test_a_bad_sha_is_a_usage_error \
   test_config_is_parsed_not_executed

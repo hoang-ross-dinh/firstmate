@@ -144,6 +144,86 @@ test_push_stages_data_and_config_prints_only_the_sha_and_skips_forbidden_paths()
   pass "push stages data and config, prints only the SHA and skips forbidden paths"
 }
 
+test_the_allowlist_keeps_harness_context_and_leaves_out_task_work_files() {
+  local files t
+  new_fleet allowlist
+  t="$HOME_A/data/task-one"
+  mkdir -p "$t/venv/lib" "$HOME_A/data/fmbus/queue"
+  printf 'r\n' > "$t/report.md"
+  printf '{}\n' > "$t/meta.json"
+  printf 'l\n' > "$t/run.log"
+  printf 't\n' > "$t/dump.txt"
+  printf 'j\n' > "$t/build.jar"
+  printf 'p\n' > "$t/venv/lib/helper.py"
+  printf 'p\n' > "$t/venv/lib/credentials.py"
+  printf 'c\n' > "$t/venv/lib/server.crt"
+  printf 'b\n' > "$t/old.bak"
+  printf '{}\n' > "$HOME_A/data/recap.json"
+  printf 'e\n' > "$HOME_A/data/archive.bak"
+  printf 'q\n' > "$HOME_A/data/fmbus/queue/note.msg"
+  snap push
+  expect_code 0 "$RC" "the push must succeed (stderr: $ERR)"
+  files=$(remote_files)
+  assert_contains "$files" "homes/alpha/data/task-one/report.md" "a task-folder .md is staged"
+  assert_contains "$files" "homes/alpha/data/task-one/meta.json" "a task-folder .json is staged"
+  assert_contains "$files" "homes/alpha/data/recap.json" "a data/ file is staged"
+  assert_contains "$files" "homes/alpha/data/archive.bak" "a data/ file of any type is staged"
+  assert_contains "$files" "homes/alpha/data/fmbus/queue/note.msg" "bus state is staged whole"
+  assert_not_contains "$files" "run.log" "a task-folder .log is left out"
+  assert_not_contains "$files" "dump.txt" "a task-folder .txt is left out"
+  assert_not_contains "$files" "build.jar" "a task-folder .jar is left out"
+  assert_not_contains "$files" "helper.py" "a task-folder .py is left out"
+  assert_not_contains "$files" "credentials.py" "a library credentials.py never reaches the stage"
+  assert_not_contains "$files" "server.crt" "a task-folder .crt is left out"
+  assert_not_contains "$files" "old.bak" "a task-folder .bak is left out"
+  assert_contains "$ERR" "work file(s) left out" "the left-out files are counted"
+  assert_not_contains "$ERR" "run.log" "a left-out file is not listed one by one"
+  pass "the allowlist keeps harness context and leaves out task work files"
+}
+
+test_the_one_megabyte_cap_skips_task_and_config_files_but_not_data_or_bus_files() {
+  local files big=1048577
+  new_fleet size-cap
+  mkdir -p "$HOME_A/data/fmbus"
+  head -c "$big" /dev/zero > "$HOME_A/data/recap-iterations.jsonl"
+  head -c "$big" /dev/zero > "$HOME_A/data/fmbus/seen.log"
+  head -c "$big" /dev/zero > "$HOME_A/data/notes/huge.md"
+  head -c "$big" /dev/zero > "$HOME_A/data/notes/huge.json"
+  head -c "$big" /dev/zero > "$HOME_A/config/huge-setting"
+  head -c 1048576 /dev/zero > "$HOME_A/data/notes/edge.md"
+  snap push
+  expect_code 0 "$RC" "the push must succeed (stderr: $ERR)"
+  files=$(remote_files)
+  assert_contains "$files" "homes/alpha/data/recap-iterations.jsonl" "a large data/ file is staged"
+  assert_contains "$files" "homes/alpha/data/fmbus/seen.log" "a large bus file is staged"
+  assert_contains "$files" "homes/alpha/data/notes/edge.md" "a file of exactly 1 MB is staged"
+  assert_not_contains "$files" "notes/huge.md" "a task-folder file over 1 MB is skipped"
+  assert_not_contains "$files" "notes/huge.json" "a task-folder .json over 1 MB is skipped"
+  assert_not_contains "$files" "config/huge-setting" "a config file over 1 MB is skipped"
+  assert_contains "$ERR" "skipped [too-large] alpha/data/notes/huge.md" "a skipped large file is listed"
+  assert_contains "$ERR" "skipped [too-large] alpha/config/huge-setting" "a skipped large config file is listed"
+  pass "the 1 MB cap skips task and config files but not data or bus files"
+}
+
+test_the_pull_accepts_what_the_snapshot_produces() {
+  local laptop sha rc=0 out
+  new_fleet pull-accepts
+  laptop="$BOX/laptop"
+  mkdir -p "$HOME_A/data/task-one/venv" "$HOME_A/data/fmbus/certs" "$laptop/config"
+  printf 'p\n' > "$HOME_A/data/task-one/venv/credentials.py"
+  printf 'r\n' > "$HOME_A/data/task-one/report.md"
+  printf 'k\n' > "$HOME_A/data/fmbus/certs/box.key"
+  snap push
+  expect_code 0 "$RC" "the push must succeed (stderr: $ERR)"
+  sha=$OUT
+  printf 'remote=%s\n' "$REMOTE" > "$laptop/config/stow-cluster-backup"
+  out=$(env FM_HOME="$laptop" "$ROOT/bin/fm-stow-pull.sh" "$sha" 2>&1) || rc=$?
+  expect_code 0 "$rc" "the pull must accept the snapshot tree (output: $out)"
+  assert_contains "$out" "ok $sha" "the pull verifies the pushed SHA"
+  assert_present "$laptop/data/stow-cluster/backup/homes/alpha/data/task-one/report.md" "the report is checked out"
+  pass "the pull accepts what the snapshot produces"
+}
+
 test_a_second_push_adds_a_commit_and_drops_deleted_files() {
   local first second
   new_fleet push-twice
@@ -273,6 +353,9 @@ fm_test_run \
   test_push_refuses_missing_config_before_any_side_effect \
   test_push_refuses_a_bad_home_entry \
   test_push_stages_data_and_config_prints_only_the_sha_and_skips_forbidden_paths \
+  test_the_allowlist_keeps_harness_context_and_leaves_out_task_work_files \
+  test_the_one_megabyte_cap_skips_task_and_config_files_but_not_data_or_bus_files \
+  test_the_pull_accepts_what_the_snapshot_produces \
   test_a_second_push_adds_a_commit_and_drops_deleted_files \
   test_a_new_box_builds_on_the_existing_remote_history \
   test_the_check_gates_the_commit_when_the_copy_filter_fails \

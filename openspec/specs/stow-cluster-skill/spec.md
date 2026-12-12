@@ -65,7 +65,7 @@ Test: `tests/fm-stow-pull.test.sh` - test_config_is_parsed_not_executed
 - **THEN** the script exits 3 with "missing config file"
 
 ### Requirement: No keys or beads data
-IF the backup branch tree holds a `.key` file, a path with `credential` in it, or a `.beads` folder, THEN the script SHALL exit 6 before any checkout and SHALL NOT print the path.
+IF the backup branch tree holds a `.key` file, a file name with both `beads` and `credential` in it, or a `.beads` folder, THEN the script SHALL exit 6 before any checkout and SHALL NOT print the path.
 Test: `tests/fm-stow-pull.test.sh` - test_a_forbidden_path_is_refused_before_checkout
 
 #### Scenario: Key in the backup

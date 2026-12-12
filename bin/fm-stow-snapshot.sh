@@ -15,20 +15,25 @@
 # `push` exits 2 before it touches anything when either file is missing or empty.
 # The URL is read at run time and is never printed or written to the repo.
 #
-# What is staged: each home's data/ (its backlog files live there) and config/.
-# Forbidden path classes never enter the snapshot:
-#   key-file              a name ending in .key
-#   token-file            a name containing "token"
-#   beads-folder          any .beads directory
-#   beads-credential-key  a name containing both "beads" and "credential"
-# Nested .git directories and symlinks are skipped too. A skipped path is listed
-# on stderr. stdout of `push` carries the SHA and nothing else.
+# What is staged, per home (an allowlist: harness context only, no work files):
+#   data/<file>      every regular file directly in data/, of any type
+#   data/fmbus/      the bus state, whole
+#   data/<dir>/...   in every other folder of data/ (task folders), only *.md and *.json
+#   config/          whole
+# A file over 1 MB is skipped and listed, except files directly in data/ and in
+# data/fmbus/. A file the allowlist leaves out is only counted, never listed.
+# Forbidden path classes never enter the snapshot (bin/fm-stow-paths-lib.sh owns
+# the predicate and the classes: key-file, token-file, beads-folder,
+# beads-credential-key). Nested .git directories and symlinks are skipped too.
+# A skipped path is listed on stderr. stdout of `push` carries the SHA and nothing else.
 #
 # Exit status: 0 ok; 1 a forbidden path is staged, or the remote refused;
 # 2 invalid use or missing config.
 set -u
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+# shellcheck source=bin/fm-stow-paths-lib.sh
+. "$ROOT/bin/fm-stow-paths-lib.sh"
 FM_HOME=${FM_HOME:-$ROOT}
 HOMES_CONF=$FM_HOME/config/stow-snapshot-homes
 REMOTE_CONF=$FM_HOME/config/stow-snapshot-remote
@@ -59,25 +64,31 @@ mask() {
   sed 's#://[^/@ ]*@#://***@#g'
 }
 
-# Sets CLASS to the forbidden class of a path, or to "" when the path is allowed.
-# One predicate serves both the copy filter and the check, so they cannot drift.
-# Patterns are spelled case-insensitively by hand because the stock macOS bash 3.2
-# has no ${var,,}, and a fork per file would be slow on a large data/ tree.
-classify() {  # <path>
-  local base=${1##*/}
-  CLASS=
-  case "/$1/" in */.beads/*) CLASS=beads-folder; return ;; esac
-  case $base in
-    *[Bb][Ee][Aa][Dd][Ss]*[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll]*) CLASS=beads-credential-key ;;
-    *[Tt][Oo][Kk][Ee][Nn]*) CLASS=token-file ;;
-    *.[Kk][Ee][Yy]) CLASS=key-file ;;
+# Beyond this size a file in a task folder or config/ is a work file, not context.
+MAX_BYTES=1048576
+
+# True when the allowlist keeps a path. <rel> is relative to its home.
+# Task folders are the data/ subfolders other than fmbus/: they hold work files
+# (installed packages, logs, builds), so only their notes and reports are kept.
+in_allowlist() {  # <path relative to its home>
+  case $1 in
+    config/*|data/fmbus/*) return 0 ;;
+    data/*/*) case $1 in *.[Mm][Dd]|*.[Jj][Ss][Oo][Nn]) return 0 ;; esac; return 1 ;;
+    data/*) return 0 ;;
   esac
+  return 1
+}
+
+# True when the 1 MB cap does not apply: memory, backlog and bus state may be large.
+size_exempt() {  # <path relative to its home>
+  case $1 in data/fmbus/*) return 0 ;; data/*/*) return 1 ;; data/*) return 0 ;; esac
+  return 1
 }
 
 # True when a path must not be copied into the stage. A nested .git would make git
 # stage a bare gitlink instead of the files, so it is skipped for correctness.
 skip_copy() {  # <path relative to its home>
-  classify "$1"
+  fm_stow_classify "$1"
   [ -n "$CLASS" ] && return 0
   case "/$1/" in */.git/*) CLASS=nested-git; return 0 ;; esac
   return 1
@@ -141,7 +152,7 @@ init_stage() {
 # Rebuilds homes/ from scratch so a file deleted in a home disappears from the
 # next snapshot instead of lingering in the backup.
 sync_stage() {
-  local home name src f rel dest skipped=0
+  local home name src f rel dest skipped=0 left_out=0
   rm -rf "$STAGE/homes"
   mkdir -p "$STAGE/homes"
   for home in "${HOMES[@]}"; do
@@ -157,8 +168,15 @@ sync_stage() {
         if [ -d "$f" ]; then
           CLASS=beads-folder
           [ "${f##*/}" != .git ] || CLASS=nested-git
+        elif ! in_allowlist "$rel"; then
+          # Counted, not listed: a task folder can hold thousands of work files.
+          left_out=$((left_out + 1))
+          continue
         else
           skip_copy "$rel" || CLASS=copy
+          if [ "$CLASS" = copy ] && ! size_exempt "$rel" && [ "$(wc -c < "$f")" -gt "$MAX_BYTES" ]; then
+            CLASS=too-large
+          fi
         fi
         if [ "$CLASS" != copy ]; then
           printf 'fm-stow-snapshot: skipped [%s] %s/%s\n' "$CLASS" "$name" "$rel" >&2
@@ -172,6 +190,7 @@ sync_stage() {
   done
   git -C "$STAGE" add -A
   [ "$skipped" -eq 0 ] || printf 'fm-stow-snapshot: %s path(s) skipped\n' "$skipped" >&2
+  [ "$left_out" -eq 0 ] || printf 'fm-stow-snapshot: %s work file(s) left out by the allowlist\n' "$left_out" >&2
 }
 
 cmd_check() {
@@ -181,7 +200,7 @@ cmd_check() {
     return 0
   fi
   while IFS= read -r -d '' p; do
-    classify "$p"
+    fm_stow_classify "$p"
     [ -n "$CLASS" ] || continue
     printf 'fm-stow-snapshot: refused: %s staged at %s\n' "$CLASS" "$p" >&2
     bad=1

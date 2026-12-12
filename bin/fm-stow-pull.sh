@@ -24,6 +24,8 @@
 set -u
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+# shellcheck source=bin/fm-stow-paths-lib.sh
+. "$ROOT/bin/fm-stow-paths-lib.sh"
 FM_HOME=${FM_HOME:-$ROOT}
 CONF=${FM_STOW_BACKUP_CONF:-$FM_HOME/config/stow-cluster-backup}
 COPY=$FM_HOME/data/stow-cluster/backup
@@ -87,9 +89,14 @@ git -C "$COPY" merge-base --is-ancestor "$FULL" "$TIP" \
 
 # The check runs on the fetched tree before any checkout, so a forbidden file
 # never reaches the laptop's working tree.
-BAD=$(git -C "$COPY" ls-tree -r --name-only "$TIP" \
-  | grep -E -i '(^|/)\.beads(/|$)|\.key$|credential' | head -1)
-[ -z "$BAD" ] || die 6 "the backup branch holds a forbidden path of the class key, credential or beads data"
+# One predicate with the snapshot side (bin/fm-stow-paths-lib.sh), so this check
+# cannot refuse a tree that the snapshot produced.
+BAD=
+while IFS= read -r -d '' p; do
+  fm_stow_classify "$p"
+  [ -z "$CLASS" ] || { BAD=$CLASS; break; }
+done < <(git -C "$COPY" ls-tree -r -z --name-only "$TIP")
+[ -z "$BAD" ] || die 6 "the backup branch holds a forbidden path of the class $BAD"
 
 git -C "$COPY" checkout -q -f -B "$BRANCH" "$TIP" >/dev/null 2>&1 \
   || die 4 "cannot update the local copy"

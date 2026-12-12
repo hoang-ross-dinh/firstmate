@@ -54,7 +54,8 @@ The local copy is `data/stow-cluster/backup`.
 The script fetches the backup branch and checks three things in order.
 The reported commit must exist, it must be on the branch, and the branch tree must hold no forbidden path.
 Only then does it update the local copy and print `ok <full-sha>`.
-A forbidden path is a `.key` file, a path with `credential` in it, or a `.beads` folder.
+A forbidden path is a `.key` file, a `token` file name, a file name with both `beads` and `credential`, or a `.beads` folder.
+The snapshot script uses the same rule (see [Stow-cluster snapshot](stow-cluster-snapshot.md)).
 The check runs before any checkout, so a forbidden file never reaches the laptop.
 
 | Exit | Meaning |

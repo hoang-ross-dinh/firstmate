@@ -1526,6 +1526,18 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "openspec/changes/archive/2026-12-13-stow-snapshot-allowlist/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-13-stow-snapshot-allowlist/specs/stow-cluster-snapshot/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-13-stow-snapshot-allowlist/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "openspec/specs/stow-cluster-snapshot/spec.md",
       "audience": "maintainer-architecture"
     }
