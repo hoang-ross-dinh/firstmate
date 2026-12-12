@@ -1418,6 +1418,18 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "openspec/changes/archive/2026-12-12-devbox-bus-box-bugs/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-devbox-bus-box-bugs/specs/remote-message-bus/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-devbox-bus-box-bugs/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": ".agents/skills/stow-cluster/SKILL.md",
       "audience": "agent-runtime"
     },
