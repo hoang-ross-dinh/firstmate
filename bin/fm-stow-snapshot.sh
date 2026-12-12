@@ -119,18 +119,23 @@ init_stage() {
   fi
   git -C "$STAGE" remote remove origin >/dev/null 2>&1
   git -C "$STAGE" remote add origin "$REMOTE" || die 1 "cannot set the backup remote"
-  # A new box has no stage yet. Without this a first push would diverge from the
-  # history that an earlier box already pushed, and the remote would refuse it.
-  if ! git -C "$STAGE" rev-parse -q --verify HEAD >/dev/null; then
-    out=$(git -C "$STAGE" ls-remote --exit-code --heads origin "$BRANCH" 2>&1) || rc=$?
-    case $rc in
-      0) if ! { git -C "$STAGE" fetch -q origin "$BRANCH" && git -C "$STAGE" reset -q FETCH_HEAD; }; then
-           die 1 "cannot fetch the backup remote"
-         fi ;;
-      2) ;;  # an empty remote: the first snapshot becomes its first commit
-      *) die 1 "cannot reach the backup remote: $(printf '%s' "$out" | mask)" ;;
-    esac
-  fi
+  # Every run, not only a new box's first: another writer may have committed to
+  # the backup main since the last push, and a stage that kept its old HEAD would
+  # push a non-fast-forward and exit 1. A new box has no HEAD at all, so the same
+  # sync also keeps its first push from diverging from an earlier box's history.
+  out=$(git -C "$STAGE" ls-remote --exit-code --heads origin "$BRANCH" 2>&1) || rc=$?
+  case $rc in
+    0) if ! { git -C "$STAGE" fetch -q origin "$BRANCH" &&
+              git -C "$STAGE" reset -q --hard FETCH_HEAD; }; then
+         die 1 "cannot fetch the backup remote"
+       fi ;;
+    2) ;;  # an empty remote: the first snapshot becomes its first commit
+    *) die 1 "cannot reach the backup remote: $(printf '%s' "$out" | mask)" ;;
+  esac
+  # reset keeps untracked files, and sync_stage's `git add -A` would re-add a
+  # leftover outside homes/ that origin no longer has. -x: the stage has no
+  # .gitignore to honour, and an ignored leftover would otherwise survive.
+  git -C "$STAGE" clean -fdxq || die 1 "cannot clean the snapshot stage"
 }
 
 # Rebuilds homes/ from scratch so a file deleted in a home disappears from the

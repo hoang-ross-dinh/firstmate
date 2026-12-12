@@ -209,21 +209,43 @@ test_mask_hides_a_credential_in_a_url() {
   pass "mask hides a credential in a URL"
 }
 
-test_a_diverged_remote_is_refused_not_overwritten() {
-  local other head
-  new_fleet diverged
+test_a_commit_from_elsewhere_is_built_upon_not_refused() {
+  local other other_sha
+  new_fleet remote-ahead
   snap push
-  # Another writer adds a commit that the stage has not seen.
+  # Another writer adds a commit that the stage has not seen. Without a fetch
+  # before the push, the stage would push a non-fast-forward and exit 1.
   other="$BOX/other"
   git clone -q -b main "$REMOTE" "$other" 2>/dev/null
-  git -C "$other" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m other
+  printf 'note\n' > "$other/README.md"
+  git -C "$other" add README.md
+  git -C "$other" -c user.name=t -c user.email=t@example.invalid commit -q -m other
   git -C "$other" push -q origin HEAD:main
-  head=$(git -C "$REMOTE" rev-parse main)
+  other_sha=$(git -C "$REMOTE" rev-parse main)
   snap push
-  expect_code 1 "$RC" "a diverged remote must refuse"
-  assert_equals "" "$OUT" "a refused push prints no SHA"
-  assert_equals "$head" "$(git -C "$REMOTE" rev-parse main)" "the push never forces"
-  pass "a diverged remote is refused and not overwritten"
+  expect_code 0 "$RC" "a remote that moved must not refuse the push (stderr: $ERR)"
+  assert_equals "$(git -C "$REMOTE" rev-parse main)" "$OUT" "stdout is the pushed SHA"
+  assert_equals "$other_sha" "$(git -C "$REMOTE" rev-parse "$OUT^")" "the snapshot sits on the other commit"
+  assert_contains "$(remote_files)" "README.md" "the other writer's file is kept"
+  pass "a commit from elsewhere is built upon and not refused"
+}
+
+test_a_stale_path_outside_homes_is_dropped() {
+  local stage="$BOX/fmhome/state/stow-snapshot" files
+  new_fleet stale-path
+  snap push
+  # A leftover from a failed run: untracked here and absent on origin, so
+  # `git add -A` would commit it into the next snapshot.
+  printf 'stale\n' > "$stage/stray.txt"
+  mkdir -p "$stage/old-dir"
+  printf 'stale\n' > "$stage/old-dir/file"
+  snap push
+  expect_code 0 "$RC" "the push must succeed (stderr: $ERR)"
+  files=$(remote_files)
+  assert_not_contains "$files" "stray.txt" "a stale file outside homes/ is dropped"
+  assert_not_contains "$files" "old-dir" "a stale directory outside homes/ is dropped"
+  assert_contains "$files" "homes/alpha/data/backlog.md" "homes/ is still staged"
+  pass "a stale path outside homes/ is dropped"
 }
 
 test_the_script_installs_no_scheduler_and_opens_no_port() {
@@ -256,6 +278,7 @@ fm_test_run \
   test_the_check_gates_the_commit_when_the_copy_filter_fails \
   test_an_unreachable_remote_fails_without_printing_the_url \
   test_mask_hides_a_credential_in_a_url \
-  test_a_diverged_remote_is_refused_not_overwritten \
+  test_a_commit_from_elsewhere_is_built_upon_not_refused \
+  test_a_stale_path_outside_homes_is_dropped \
   test_the_script_installs_no_scheduler_and_opens_no_port \
   test_usage_errors_exit_2

@@ -67,7 +67,7 @@ bin/fm-stow-snapshot.sh push    # stage, check, commit, push; print only the SHA
 
 1. Read both config files and refuse when one is missing.
 2. Create the working repository at `state/stow-snapshot`, and point its remote at the configured URL.
-3. On a new box, start from the history already on the remote, so the push does not diverge.
+3. Fetch the remote main and reset the stage to it, so the push builds on any commit made elsewhere. Drop stage paths that the remote does not have.
 4. Rebuild the staged tree from the homes, skipping the forbidden classes. A file deleted in a home leaves the snapshot.
 5. Run the check on the index. A forbidden path stops the run, and nothing is committed or pushed.
 6. Make one commit, even when nothing changed, so every `/stow-cluster` run has its own SHA.
