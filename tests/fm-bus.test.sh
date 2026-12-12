@@ -233,9 +233,9 @@ test_git_transport_refuses_the_tailscale_only_options() {
 test_status_flags_more_than_one_pair() {
   local home="$TMP_ROOT/pairs"
   mkdir -p "$home"
-  FM_HOME="$home" "$GB" enable --role server --pairs fm-local --server-cert a --server-key b --client-certs fm-local:c >/dev/null
+  FM_HOME="$home" "$GB" enable --role server --pairs firstmate-local --server-cert a --server-key b --client-certs firstmate-local:c >/dev/null
   case "$(FM_HOME="$home" "$GB" status 2>/dev/null)" in *"more than one pair"*) fail "one pair is the rule" ;; esac
-  FM_HOME="$home" "$GB" enable --role server --pairs fm-local,other --server-cert a --server-key b --client-certs fm-local:c,other:d >/dev/null
+  FM_HOME="$home" "$GB" enable --role server --pairs firstmate-local,other --server-cert a --server-key b --client-certs firstmate-local:c,other:d >/dev/null
   assert_contains "$(FM_HOME="$home" "$GB" status 2>/dev/null)" "problem: more than one pair" "a second pair is flagged"
   pass "status flags a server with more than one pair"
 }

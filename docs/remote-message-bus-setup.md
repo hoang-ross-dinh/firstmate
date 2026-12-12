@@ -20,7 +20,7 @@ It never carries product code and it never carries a credential.
 A pair is one client home and one server home.
 A pair has a name, here `alpha`.
 A server can serve several pairs.
-In the box-primary fleet only the two main firstmates use the bus, so a server serves one pair, named `fm-local`.
+In the box-primary fleet only the two main firstmates use the bus, so a server serves one pair, named `firstmate-local`.
 Either main may send a task: see [Two mains, two-way tasks](remote-message-bus.md#two-mains-two-way-tasks).
 
 ```mermaid

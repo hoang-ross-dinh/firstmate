@@ -39,7 +39,7 @@ The sections below describe the git protocol, the mode, the duties and the limit
 In the box-primary fleet the bus joins exactly two main firstmates: the box main (the server) and the laptop main (the client).
 Only these two use the bus.
 A second mate never talks to it. Reach a mate with `fm-send`, and a mate reports through its parent.
-Use one pair, named `fm-local`.
+Use one pair, named `firstmate-local`.
 `fm-bus.sh status` prints a problem when a server has more than one pair.
 
 Either main may send a task, and the sender owns it.

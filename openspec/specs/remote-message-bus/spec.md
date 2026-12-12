@@ -128,7 +128,7 @@ The server SHALL open product changes as draft review requests and SHALL never m
 The home that sends a task SHALL record it, and the ack, done and failed that come back SHALL update that record, whichever role the home has.
 
 #### Scenario: the box sends a task
-- GIVEN a server home that sent task `t1` to pair `fm-local`
+- GIVEN a server home that sent task `t1` to pair `firstmate-local`
 - WHEN the client sends `ack` and then `done` with `re=t1`
 - THEN the server's open tasks list `t1` with an ack time after the ack
 - AND the list no longer holds `t1` after the done
@@ -176,7 +176,7 @@ Tasks from the client SHALL use POST, tasks from the server SHALL use the event 
 `status` SHALL report a problem for a server with more than one pair.
 
 #### Scenario: second pair
-- GIVEN a server with pairs `fm-local,other`
+- GIVEN a server with pairs `firstmate-local,other`
 - THEN status prints `problem: more than one pair`
 
 ### Requirement: Git transport limits

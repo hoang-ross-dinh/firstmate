@@ -7,7 +7,7 @@ The two mains must hand tasks to each other over the existing bus, and each send
 - A task may carry a `route=<mate>` hint, which the receiving main may ignore.
 - A task may carry a local `requester` so a result returns to the mate that asked.
 - A task body may start with `op: <name>`, and `fm-bus.sh op` reads the name.
-- One pair, named `fm-local`, joins the two mains. `status` flags a second pair.
+- One pair, named `firstmate-local`, joins the two mains. `status` flags a second pair.
 - The git transport keeps its one-way task flow and refuses route and requester.
 
 ## Impact
