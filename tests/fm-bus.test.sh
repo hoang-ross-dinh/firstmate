@@ -230,6 +230,37 @@ test_git_transport_refuses_the_tailscale_only_options() {
   pass "the git transport refuses --route and --requester with a clear exit"
 }
 
+test_server_enable_keeps_the_box_client_certificate() {
+  # The box listener must present a clientAuth certificate; a re-run of enable that
+  # dropped these two lines made it present the serverAuth one and the TLS handshake failed.
+  local home="$TMP_ROOT/keepcc" conf
+  mkdir -p "$home"
+  conf="$home/config/fmbus"
+  FM_HOME="$home" "$GB" enable --role server --pairs alpha --server-cert a --server-key b --client-certs alpha:c \
+    --client-cert /srv/example/c.crt --client-key /srv/example/c.key >/dev/null || fail "first server enable"
+  assert_contains "$(cat "$conf")" "client_cert=/srv/example/c.crt" "client cert written when passed"
+  assert_contains "$(cat "$conf")" "client_key=/srv/example/c.key" "client key written when passed"
+  FM_HOME="$home" "$GB" enable --role server --pairs alpha --server-cert a --server-key b --client-certs alpha:c >/dev/null || fail "second server enable"
+  assert_contains "$(cat "$conf")" "client_cert=/srv/example/c.crt" "client cert survives a re-run"
+  assert_contains "$(cat "$conf")" "client_key=/srv/example/c.key" "client key survives a re-run"
+  FM_HOME="$home" "$GB" enable --role server --pairs alpha --server-cert a --server-key b --client-certs alpha:c \
+    --client-cert /srv/example/new.crt --client-key /srv/example/new.key >/dev/null || fail "third server enable"
+  assert_contains "$(cat "$conf")" "client_cert=/srv/example/new.crt" "a new client cert replaces the old"
+  assert_equals "1" "$(grep -c '^client_cert=' "$conf")" "one client_cert line"
+  pass "a server enable keeps client_cert and client_key unless new ones are passed"
+}
+
+test_send_re_dash_means_no_task() {
+  new_ts redash
+  local calls
+  : > "$TD/calls"
+  t send --kind status --re - --body hello >/dev/null || fail "send with --re -"
+  calls=$(cat "$TD/calls")
+  assert_contains "$calls" "send --kind status --body hello" "the transport gets no re"
+  case "$calls" in *"--re"*) fail "--re - reached the transport: $calls" ;; esac
+  pass "send --re - reaches the tailscale transport as no task"
+}
+
 test_status_flags_more_than_one_pair() {
   local home="$TMP_ROOT/pairs"
   mkdir -p "$home"
@@ -253,4 +284,6 @@ fm_test_run \
   test_task_options_route_requester_and_op \
   test_op_reads_the_first_body_line \
   test_git_transport_refuses_the_tailscale_only_options \
+  test_server_enable_keeps_the_box_client_certificate \
+  test_send_re_dash_means_no_task \
   test_status_flags_more_than_one_pair

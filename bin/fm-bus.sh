@@ -9,6 +9,7 @@
 #                      --client-cert <path> --client-key <path> [limits]       (tailscale)
 #   fm-bus.sh enable --role server --pairs <p,p> --server-cert <path> --server-key <path>
 #                      --client-certs <pair:path,...> [--listen 127.0.0.1:<port>]
+#                      [--client-cert <path> --client-key <path>]
 #                      [--queue-dir <path>] [limits]                           (tailscale)
 #   fm-bus.sh enable --transport git --role client --remote <bus-remote> --pair <pair> [limits]
 #   fm-bus.sh enable --transport git --role server --remote <bus-remote> --pairs <p,p> [limits]
@@ -16,7 +17,7 @@
 #   fm-bus.sh disable [--abandon]
 #   fm-bus.sh status
 #   fm-bus.sh certs [--role client|server] [--host <dns-name>]...
-#   fm-bus.sh send --kind <kind> [--re <task-id>] [--id <id>] [--pair <pair>]
+#   fm-bus.sh send --kind <kind> [--re <task-id>|-] [--id <id>] [--pair <pair>]
 #                    [--dir in|out] [--route <mate>] [--requester <mate>] [--op <name>]
 #                    [--body <text> | --body-file <file|->]
 #   fm-bus.sh op                         (read a task body on stdin, print its op name)
@@ -87,6 +88,8 @@
 #            home and keeps the other settings. Changing the transport while
 #            tasks are open is refused, so the client keeps reading the old
 #            transport until they end.
+#            A tailscale server re-run keeps the client_cert and client_key lines
+#            unless --client-cert and --client-key give new ones.
 # disable    Without open tasks, remove config/fmbus. With open tasks, keep
 #            reading but send no new task: it sets enabled=false until the
 #            tasks end. --abandon forgets the open tasks (git) or removes the
@@ -438,6 +441,13 @@ cmd_enable() {
       case ",$ccerts," in *",$p:"?*) ;; *) die 2 "--client-certs has no certificate for pair $p" ;; esac
     done
     lines+=("listen=$listen" "queue_dir=${qdir:-$DATA/fmbus/queue}" "server_cert=$scert" "server_key=$skey" "client_certs=$ccerts")
+    # The box listener reads the service as a client and needs a clientAuth certificate.
+    # Without these two lines it presents server_cert (serverAuth only) and the handshake
+    # fails, so a re-run keeps what an earlier enable or the operator wrote.
+    ccert=${ccert:-$(cfg client_cert)}
+    ckey=${ckey:-$(cfg client_key)}
+    [ -z "$ccert" ] || lines+=("client_cert=$ccert")
+    [ -z "$ckey" ] || lines+=("client_key=$ckey")
   fi
   [ -z "$stransport" ] || lines+=("server_transport=$stransport")
   [ -z "$ack" ] || lines+=("ack_limit=$ack")
@@ -486,7 +496,9 @@ ts_send() {
     case "$1" in
       --kind) kind=$2 ;;
       --id) id=$2 ;;
-      --re) re=$2 ;;
+      # "-" means "answers no task" (the git transport's spelling). The tailscale wire
+      # format spells that as an empty re, which the Python command cannot take as "-".
+      --re) re=$2; [ "$re" != - ] || { re=""; shift 2; continue; } ;;
       --body) body=$2; have_body=1; shift 2; continue ;;
       --body-file) body_file=$2; have_body=1; shift 2; continue ;;
       --op) op=$2; shift 2; continue ;;

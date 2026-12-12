@@ -723,8 +723,9 @@ def cmd_check(cfg, args):
 # --- client: listener -------------------------------------------------------
 
 def inbox_script():
+    # fm-inbox.sh lives in bin/, the parent of this transports directory.
     return os.environ.get("FM_BUS_INBOX") or os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "fm-inbox.sh")
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fm-inbox.sh")
 
 
 def deliver(cfg, pair, msg):

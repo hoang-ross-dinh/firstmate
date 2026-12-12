@@ -350,6 +350,35 @@ class BusCase(Base):
         self.assertIn("fmbus task pair=alpha id=t-in", self.stub_log(self.shome)[0][2])
         wait_for(lambda: self.cursor(self.shome, "in-alpha") == "1", what="server cursor")
 
+    def test_the_default_inbox_tool_is_the_one_in_bin(self):
+        # An operator who sets no FM_BUS_INBOX must still reach bin/fm-inbox.sh: the
+        # default once pointed next to the transport, where no such file exists.
+        spec = importlib.util.spec_from_file_location("fm_bus_inbox_under_test", BUS)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with mock.patch.dict(os.environ):
+            os.environ.pop("FM_BUS_INBOX", None)
+            self.assertEqual(os.path.join(ROOT, "bin", "fm-inbox.sh"), mod.inbox_script())
+            self.assertTrue(os.access(mod.inbox_script(), os.X_OK), mod.inbox_script())
+            os.environ["FM_BUS_INBOX"] = "/srv/example/other-inbox.sh"
+            self.assertEqual("/srv/example/other-inbox.sh", mod.inbox_script(), "the variable still overrides")
+
+    def test_a_status_with_no_task_sent_with_re_dash_is_delivered(self):
+        # "-" is how a caller says "this answers no task"; the front door turns it
+        # into the empty re the wire format already uses, so the service accepts it.
+        self.start_service()
+        home = os.path.join(self.tmp, "home-dash")
+        os.makedirs(os.path.join(home, "config"))
+        with open(os.path.join(home, "config", "fmbus"), "w") as fh:
+            fh.write("enabled=true\nrole=client\ntransport=tailscale\npair=alpha\n"
+                     "url=https://%s:%d\nserver_cert=%s\nclient_cert=%s\nclient_key=%s\n"
+                     % ((LOOP, self.port, cert("box")[0]) + cert("alpha")))
+        front = os.path.join(ROOT, "bin", "fm-bus.sh")
+        done = subprocess.run([front, "send", "--kind", "status", "--re", "-", "--id", "s-dash", "--body", "idle"],
+                              capture_output=True, text=True, timeout=60, env=self.env(FM_HOME=home))
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertEqual([("s-dash", "")], [(m["id"], m["re"]) for m in self.queue_lines("alpha", "in")])
+
     def test_malformed_input(self):
         self.start_service()
         ok = {"id": "g1", "kind": "status", "re": "", "body": "x"}

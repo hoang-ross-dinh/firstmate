@@ -56,6 +56,8 @@ test_authentication() {
 test_listener_and_cursor() {
   run_cases BusCase.test_listener_saves_the_cursor_only_after_the_inbox_note \
     BusCase.test_server_home_listener_hears_client_messages \
+    BusCase.test_the_default_inbox_tool_is_the_one_in_bin \
+    BusCase.test_a_status_with_no_task_sent_with_re_dash_is_delivered \
     BusCase.test_open_tasks_and_disabled_client \
     BusCase.test_check
   pass "the listener writes the cursor after the inbox note, and open-tasks and check work"
