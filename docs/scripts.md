@@ -61,6 +61,8 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-stow-snapshot.sh`    | Box snapshot step of `/stow-cluster`: `check` refuses a staged key, token or beads file, `push` commits the homes' data, backlogs and config to the private backup repo and prints the SHA. Only `/stow-cluster` calls it; no scheduler starts it. |
 | `fm-stow-pull.sh`        | Laptop pull step of `/stow-cluster`: pulls the private backup repo named in config and checks that the SHA the box reported is present. Only `/stow-cluster` calls it; no scheduler starts it. |
 | `fm-bus-doorbell.sh`     | The bus listener's doorbell: types one fixed line into a configured tmux pane after a new note, behind pane, match and empty-composer guards |
+| `fm-seed-build.sh`       | Collects the durable fleet records from named homes into a seed folder, scans it for keys, tokens, env files and beads data, and refuses on a hit; never pushes |
+| `fm-seed-restore.sh`     | Places a seed into new home folders on the box, skips files already present unless forced |
 | `bus-transports/git.sh`  | The git transport of the bus: `send`, `poll`, `ack`, `open-tasks` and the `procevent` monitoring source over a private git remote |
 | `bus-transports/tailscale.py` | The tailscale transport of the bus: `serve`, `send`, `flush`, `listen`, `check` and `open-tasks` over mutual TLS |
 | `fm-lane-vitals-lib.sh`  | Read-only host vitals and per-lane process attribution behind `fm-capacity.sh`'s auto budget (Linux, macOS, the Windows host from WSL2, and native Windows under Git Bash/MSYS) |

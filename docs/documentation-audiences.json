@@ -458,6 +458,30 @@
       "audience": "operator-current"
     },
     {
+      "path": "docs/fleet-seed.md",
+      "audience": "operator-current"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-fleet-seed-and-bus-content/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-fleet-seed-and-bus-content/specs/fleet-seed/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-fleet-seed-and-bus-content/specs/remote-message-bus/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-fleet-seed-and-bus-content/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/fleet-seed/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/box-recovery.md",
       "audience": "operator-current"
     },
