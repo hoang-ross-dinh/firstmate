@@ -24,7 +24,8 @@ Config: this script reads no file. bin/fm-bus.sh exports each config/fmbus key
 as FMBUS_<KEY in upper case>: FMBUS_ENABLED (default true), FMBUS_ROLE
 (client|server), FMBUS_PAIR, FMBUS_PAIRS, FMBUS_URL, FMBUS_SERVER_CERT,
 FMBUS_SERVER_KEY, FMBUS_CLIENT_CERT, FMBUS_CLIENT_KEY, FMBUS_CLIENT_CERTS
-(<pair>:<cert>,...), FMBUS_LISTEN (default 127.0.0.1:8443) and FMBUS_QUEUE_DIR.
+(<pair>:<cert>,...), FMBUS_LISTEN (default 127.0.0.1:8443), FMBUS_QUEUE_DIR,
+FMBUS_DOORBELL_PANE and FMBUS_DOORBELL_MATCH.
 The ack and silence limits belong to the front door and are not read here.
 A server home sends and listens with its own server cert and key unless it sets
 a client cert and key. The service trusts those for POST /out and for reading
@@ -67,6 +68,11 @@ listen     The daemon. A client reads GET /out for its pair, a server reads
            note starts "fmbus <kind> pair=<p> id=<id> re=<re>", then
            " route=<mate>" when a task carries one and " requester=<mate>"
            when the task it answers has one.
+           WHERE FMBUS_DOORBELL_PANE is set, a note that is new to the home
+           also rings that tmux pane once, after the cursor is saved
+           (bin/fm-bus-doorbell.sh owns the guards and the fixed line). A
+           replayed id rings nothing. At most one ring per 5 seconds. A ring
+           that fails or is skipped logs one line and changes nothing else.
 open-tasks One line per task this home sent and that is not finished:
              <task-id>\t<sent_epoch>\t<ack_epoch or ->\t<last_status_epoch or ->
            A task is finished when its done or failed message is received.
@@ -74,10 +80,11 @@ open-tasks One line per task this home sent and that is not finished:
            failed message. It reads local state and never touches the network.
 check      GET /health with the client certificate. Exit 0 on 200, 4 otherwise.
 
-Environment: FM_BUS_INBOX (fm-inbox.sh path), FM_BUS_NET_TIMEOUT (10 s),
+Environment: FM_BUS_INBOX (fm-inbox.sh path), FM_BUS_DOORBELL_GAP (5 s),
+FM_BUS_NET_TIMEOUT (10 s),
 FM_BUS_KEEPALIVE (30 s), FM_BUS_SILENCE_TIMEOUT (90 s), FM_BUS_BACKOFF_MIN
-(1 s) and FM_BUS_BACKOFF_MAX (30 s). The last four exist so tests can shrink
-the stream rules to seconds.
+(1 s) and FM_BUS_BACKOFF_MAX (30 s). FM_BUS_DOORBELL_GAP and the last four exist
+so tests can shrink the ring and stream rules to seconds.
 """
 import argparse
 import http.client
@@ -111,7 +118,7 @@ CRED_RE = re.compile(
 KNOWN_KEYS = (
     "enabled", "role", "transport", "pair", "pairs", "url", "remote", "server_cert",
     "server_key", "client_cert", "client_key", "client_certs", "listen", "queue_dir",
-    "ack_limit", "silence_limit",
+    "ack_limit", "silence_limit", "doorbell_pane", "doorbell_match",
 )
 PEM_RE = re.compile(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.S)
 
@@ -729,6 +736,7 @@ def inbox_script():
 
 
 def deliver(cfg, pair, msg):
+    """Save the inbox note. Return True when the note is new to this home."""
     head = "fmbus %s pair=%s id=%s re=%s" % (msg["kind"], pair, msg["id"], msg["re"] or "-")
     if msg.get("route"):
         head += " route=" + msg["route"]
@@ -737,10 +745,50 @@ def deliver(cfg, pair, msg):
         head += " requester=" + requester
     text = "%s\n%s" % (head, msg["body"])
     env = dict(os.environ, FM_HOME=cfg.home)
-    done = subprocess.run([inbox_script(), "note", "--request-id", msg["id"], "-"],
+    # --json is the only way fm-inbox.sh tells a new note from a replay of a
+    # request id it already saved, and only a new note may ring the doorbell.
+    done = subprocess.run([inbox_script(), "note", "--request-id", msg["id"], "--json", "-"],
                           input=text.encode(), env=env, timeout=60, capture_output=True)
     if done.returncode != 0:
         raise RuntimeError("fm-inbox.sh note exited %d" % done.returncode)
+    try:
+        return json.loads(done.stdout)["outcome"] == "created"
+    except (ValueError, KeyError, TypeError):
+        return False  # no proof the note is new, so no ring
+
+
+_ring_lock = threading.Lock()
+_ring_last = [None]
+
+
+def doorbell_script():
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fm-bus-doorbell.sh")
+
+
+def ring_doorbell(cfg):
+    """Ring the configured pane once. Best effort: log a problem, never raise."""
+    pane = cfg.get("doorbell_pane")
+    if not pane:
+        return
+    # A server home runs one stream per pair, each on its own thread, so the
+    # gap is claimed under a lock. The slot is taken before the helper runs, so
+    # a skipped or failing ring also holds back the next 5 seconds of messages:
+    # their notes and wakes are saved either way, and this bounds the tmux
+    # calls a dead pane can cost.
+    with _ring_lock:
+        now = time.monotonic()
+        last = _ring_last[0]
+        if last is not None and now - last < env_float("FM_BUS_DOORBELL_GAP", 5):
+            return
+        _ring_last[0] = now
+    try:
+        done = subprocess.run([doorbell_script(), pane, cfg.get("doorbell_match")],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        log("doorbell failed: %s" % e)
+        return
+    if done.returncode != 0:
+        log((done.stderr.strip().splitlines() or ["doorbell exited %d" % done.returncode])[-1])
 
 
 def cursor_path(cfg, direction, pair):
@@ -768,12 +816,17 @@ def handle_event(cfg, direction, pair, event_id, data, cursor):
     if checked is not None:
         # Order matters: the cursor must never pass a message the home has not
         # saved, so a crash here replays the message and the note dedupes by id.
-        deliver(cfg, pair, checked)
+        fresh = deliver(cfg, pair, checked)
         # Both mains send tasks, so the receipts for one arrive in either direction.
         note_task_event(cfg, checked)
     else:
+        fresh = False
         log("skipped event %d: %s" % (seq, why))
     write_atomic(cursor_path(cfg, direction, pair), str(seq))
+    # Last on purpose: the ring takes about a second and may fail, and neither
+    # may delay or lose the cursor that the saved note already earned.
+    if fresh:
+        ring_doorbell(cfg)
     return seq
 
 

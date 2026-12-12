@@ -271,6 +271,42 @@ test_status_flags_more_than_one_pair() {
   pass "status flags a server with more than one pair"
 }
 
+test_doorbell_keys_are_written_kept_and_checked() {
+  # A re-run that drops the keys would silently turn the doorbell off on a box
+  # whose operator only meant to change a certificate.
+  local home="$TMP_ROOT/doorbell" conf out rc
+  mkdir -p "$home"
+  conf="$home/config/fmbus"
+  FM_HOME="$home" "$GB" enable --role server --pairs alpha --server-cert a --server-key b --client-certs alpha:c \
+    --doorbell-pane example-session:0.0 --doorbell-match firstmate >/dev/null || fail "enable with a doorbell"
+  assert_contains "$(cat "$conf")" "doorbell_pane=example-session:0.0" "pane written"
+  assert_contains "$(cat "$conf")" "doorbell_match=firstmate" "match written"
+  FM_HOME="$home" "$GB" enable --role server --pairs alpha --server-cert a --server-key b --client-certs alpha:c >/dev/null || fail "second enable"
+  assert_equals "1" "$(grep -c '^doorbell_pane=example-session:0.0$' "$conf")" "pane survives a re-run once"
+  assert_equals "1" "$(grep -c '^doorbell_match=firstmate$' "$conf")" "match survives a re-run once"
+  assert_equals "example-session:0.0" "$(FM_HOME="$home" "$GB" get doorbell_pane)" "get reads the pane"
+  FM_HOME="$home" "$GB" enable --role server --pairs alpha --server-cert a --server-key b --client-certs alpha:c \
+    --doorbell-pane other-session:1.2 >/dev/null || fail "third enable"
+  assert_contains "$(cat "$conf")" "doorbell_pane=other-session:1.2" "a new pane replaces the old"
+  assert_equals "1" "$(grep -c '^doorbell_pane=' "$conf")" "one pane line"
+  assert_contains "$(FM_HOME="$home" "$GB" status 2>/dev/null)" "doorbell: other-session:1.2" "status names the pane"
+  # A client rings the same way.
+  FM_HOME="$home/c" "$GB" enable --role client --pair alpha --url https://box.example.invalid --server-cert /x/s.crt \
+    --client-cert /x/c.crt --client-key /x/c.key --doorbell-pane example-session:0.0 >/dev/null || fail "client enable"
+  assert_contains "$(cat "$home/c/config/fmbus")" "doorbell_pane=example-session:0.0" "a client keeps the key too"
+  for bad in '-t' 'a b' 'x;y' '$(id)'; do
+    rc=0
+    out=$(FM_HOME="$home/x" "$GB" enable --role client --pair alpha --url https://box.example.invalid --server-cert /x/s.crt \
+      --client-cert /x/c.crt --client-key /x/c.key --doorbell-pane "$bad" 2>&1) || rc=$?
+    expect_code 2 "$rc" "pane '$bad' is refused: $out"
+  done
+  rc=0
+  FM_HOME="$home/y" "$GB" enable --role client --pair alpha --url https://box.example.invalid --server-cert /x/s.crt \
+    --client-cert /x/c.crt --client-key /x/c.key --doorbell-match firstmate >/dev/null 2>&1 || rc=$?
+  expect_code 2 "$rc" "a match without a pane is refused"
+  pass "enable writes the doorbell keys, keeps them on a re-run, refuses unsafe targets and status names the pane"
+}
+
 fm_test_run \
   test_default_transport_is_tailscale_and_the_file_is_written \
   test_tailscale_passes_send_open_tasks_and_get_to_the_python_command \
@@ -286,4 +322,5 @@ fm_test_run \
   test_git_transport_refuses_the_tailscale_only_options \
   test_server_enable_keeps_the_box_client_certificate \
   test_send_re_dash_means_no_task \
-  test_status_flags_more_than_one_pair
+  test_status_flags_more_than_one_pair \
+  test_doorbell_keys_are_written_kept_and_checked

@@ -90,6 +90,18 @@ test_input_bounds_and_standard_library() {
   pass "malformed input is refused, only loopback is bound and no package is needed"
 }
 
+test_doorbell() {
+  run_cases DoorbellCase.test_client_home_rings_one_fixed_line_and_enter \
+    DoorbellCase.test_server_home_rings_the_same_way \
+    DoorbellCase.test_a_hostile_body_never_reaches_the_pane \
+    DoorbellCase.test_a_replayed_request_id_rings_nothing \
+    DoorbellCase.test_a_ring_problem_never_blocks_the_note_or_the_cursor \
+    DoorbellCase.test_a_burst_gives_one_ring \
+    DoorbellCase.test_guards_skip_a_half_typed_composer_and_a_wrong_pane \
+    DoorbellCase.test_no_key_means_no_tmux_call
+  pass "the doorbell rings a fixed line for both roles, skips unsafe panes and never blocks the note or cursor"
+}
+
 fm_test_run \
   test_certificates_are_made_by_openssl \
   test_delivery_queue_and_replay \
@@ -97,4 +109,5 @@ fm_test_run \
   test_listener_and_cursor \
   test_two_way_tasks \
   test_stream_rules \
-  test_input_bounds_and_standard_library
+  test_input_bounds_and_standard_library \
+  test_doorbell

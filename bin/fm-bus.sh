@@ -90,6 +90,12 @@
 #            transport until they end.
 #            A tailscale server re-run keeps the client_cert and client_key lines
 #            unless --client-cert and --client-key give new ones.
+#            --doorbell-pane <tmux target> (tailscale, either role) makes the
+#            listener ring that pane after it saves a new note, so an idle
+#            firstmate session wakes; --doorbell-match <text> makes the ring
+#            require the pane title or command to contain it. A re-run with
+#            neither option keeps both lines. The listener reads them at start,
+#            so a running listener needs a restart to pick up a change.
 # disable    Without open tasks, remove config/fmbus. With open tasks, keep
 #            reading but send no new task: it sets enabled=false until the
 #            tasks end. --abandon forgets the open tasks (git) or removes the
@@ -98,6 +104,7 @@
 #            also prints a transport mismatch with the declared server
 #            transport (M-11), whether the listener daemon runs (C-7) and, for
 #            tailscale, the result of ping. A "problem:" line names each fault.
+#            A tailscale home with a doorbell prints "doorbell: <pane>".
 # certs      Make a self-signed certificate and private key for this home under
 #            data/fmbus/certs (key mode 600, never printed, never copied), and
 #            print only the public certificate path. A server needs --host with
@@ -300,7 +307,7 @@ CRED_RE='(glpat-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z
 
 # --- commands ---------------------------------------------------------------
 
-KNOWN_KEYS="transport enabled role remote pair pairs url server_cert server_key client_cert client_key client_certs listen queue_dir server_transport poll_interval_seconds ack_limit silence_limit"
+KNOWN_KEYS="transport enabled role remote pair pairs url server_cert server_key client_cert client_key client_certs listen queue_dir server_transport poll_interval_seconds ack_limit silence_limit doorbell_pane doorbell_match"
 
 cmd_get() {
   local key=${1:-} v
@@ -360,6 +367,7 @@ unsafe_value() {  # a pasted private key or token has no place in the config
 cmd_enable() {
   local role="" transport=tailscale remote="" pair="" pairs="" url="" scert="" ccert="" ckey="" skey=""
   local ccerts="" listen="" qdir="" stransport="" ack="" sil="" poll="" lines=() p old n
+  local dpane="" dmatch=""
   refuse_old_config
   if [ "$#" -eq 0 ]; then
     [ -f "$CONF" ] || die 2 "enable needs --role and the settings of its transport"
@@ -388,6 +396,8 @@ cmd_enable() {
       --ack-limit-minutes) ack=$2 ;;
       --silence-limit-minutes) sil=$2 ;;
       --poll-interval-seconds) poll=$2 ;;
+      --doorbell-pane) dpane=$2 ;;
+      --doorbell-match) dmatch=$2 ;;
       *) die 2 "unknown enable option '$1'" ;;
     esac
     unsafe_value "$2"
@@ -448,6 +458,19 @@ cmd_enable() {
     ckey=${ckey:-$(cfg client_key)}
     [ -z "$ccert" ] || lines+=("client_cert=$ccert")
     [ -z "$ckey" ] || lines+=("client_key=$ckey")
+  fi
+  if [ "$transport" = tailscale ]; then
+    # Like client_cert above: a re-run that names neither option must not
+    # silently turn the doorbell off.
+    dpane=${dpane:-$(cfg doorbell_pane)}
+    dmatch=${dmatch:-$(cfg doorbell_match)}
+    case "$dpane" in
+      -*|*[!A-Za-z0-9_.:%@=-]*) die 2 "--doorbell-pane must be a plain tmux target such as example-session:0.0" ;;
+    esac
+    case "$dmatch" in *[[:cntrl:]]*) die 2 "--doorbell-match must not hold a control character" ;; esac
+    [ -z "$dmatch" ] || [ -n "$dpane" ] || die 2 "--doorbell-match needs a doorbell pane"
+    [ -z "$dpane" ] || lines+=("doorbell_pane=$dpane")
+    [ -z "$dmatch" ] || lines+=("doorbell_match=$dmatch")
   fi
   [ -z "$stransport" ] || lines+=("server_transport=$stransport")
   [ -z "$ack" ] || lines+=("ack_limit=$ack")
@@ -623,6 +646,7 @@ cmd_status() {
     echo "listener: not applicable, the monitoring source polls the bus remote"
     return 0
   fi
+  [ -z "$(cfg doorbell_pane)" ] || echo "doorbell: $(cfg doorbell_pane)"
   if proc_running listen; then
     echo "listener: running"
   else

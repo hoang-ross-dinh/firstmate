@@ -35,14 +35,18 @@ FAST = {
 }
 
 STUB = """#!/bin/sh
-# Stands in for bin/fm-inbox.sh: logs the id, the cursor files and the first body line.
+# Stands in for bin/fm-inbox.sh: logs the id, the cursor files and the first body line,
+# and answers --json like the real tool: created the first time an id is seen, replay after.
 body=$(cat)
+outcome=created
+[ -e "$FM_HOME/stub.log" ] && cut -f1 "$FM_HOME/stub.log" | grep -qx -- "$3" && outcome=replay
 cursors=
 for f in "$FM_HOME"/state/fmbus/cursor/*; do
   [ -e "$f" ] && cursors="$cursors${f##*/}=$(cat "$f") "
 done
 printf '%s\\t%s\\t%s\\n' "$3" "$cursors" "$(printf %s "$body" | head -1)" >> "$FM_HOME/stub.log"
 [ -e "$FM_HOME/stub.fail" ] && exit 1
+printf '{"outcome":"%s"}\\n' "$outcome"
 exit 0
 """
 
@@ -572,6 +576,191 @@ class BusCase(Base):
         r = subprocess.run([sys.executable, "-I", "-S", BUS, "send", "--kind", "status", "--id", "q1", "--home", home],
                            capture_output=True, text=True, env=self.env(**self.fmbus_env(home)))
         self.assertEqual(4, r.returncode, r.stderr)
+
+
+# A tmux that keeps one pane in files: the composer text, the typed keys and every call.
+FAKE_TMUX = """#!/bin/sh
+d="$FAKE_TMUX_DIR"
+printf '%s\\n' "$*" >> "$d/calls.log"
+[ -e "$d/fail" ] && { echo "tmux: server exited unexpectedly" >&2; exit 1; }
+case "$1" in
+  list-windows)
+    case "$*" in
+      *window_id*) [ -e "$d/no-pane" ] || echo '@1|0|main' ;;
+      *) [ -e "$d/no-pane" ] || echo main ;;
+    esac ;;
+  list-panes) [ -e "$d/no-pane" ] || echo 0 ;;
+  display-message)
+    case "$*" in
+      *cursor_y*) echo 1 ;;
+      *pane_tty*) ;;
+      *pane_title*) echo "${FAKE_TMUX_TITLE:-firstmate} ${FAKE_TMUX_CMD:-claude}" ;;
+      *pane_current_command*) echo "${FAKE_TMUX_CMD:-claude}" ;;
+    esac ;;
+  capture-pane) cat "$d/composer" ;;
+  send-keys)
+    shift
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        -t) shift ;;
+        -l) ;;
+        Enter) echo "KEY Enter" >> "$d/sent.log"; printf '╭─────╮\\n│ >   │\\n╰─────╯\\n' > "$d/composer" ;;
+        *) echo "TYPED $1" >> "$d/sent.log" ;;
+      esac
+      shift
+    done ;;
+  *) exit 1 ;;
+esac
+exit 0
+"""
+RING_LINE = ": Firstmate bus message waiting: drain your wake queue and inbox, then handle each item."
+PANE = "example-session:0.0"
+
+
+class DoorbellCase(Base):
+    """The listener rings a tmux pane after each new note. Only a fake tmux is ever called."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake = os.path.join(self.tmp, "fake")
+        os.makedirs(os.path.join(self.fake, "bin"))
+        with open(os.path.join(self.fake, "bin", "tmux"), "w") as fh:
+            fh.write(FAKE_TMUX)
+        os.chmod(os.path.join(self.fake, "bin", "tmux"), 0o755)
+        self.composer("empty")
+
+    def composer(self, state):
+        text = "╭─────╮\n│ >   │\n╰─────╯\n" if state == "empty" else "╭─────╮\n│ > half typed │\n╰─────╯\n"
+        with open(os.path.join(self.fake, "composer"), "w") as fh:
+            fh.write(text)
+
+    def flag(self, name):
+        open(os.path.join(self.fake, name), "w").close()
+
+    def fenv(self, path=None, **extra):
+        return dict(PATH=path or os.path.join(self.fake, "bin") + os.pathsep + os.environ["PATH"],
+                    FAKE_TMUX_DIR=self.fake, **extra)
+
+    def lines(self, name):
+        try:
+            with open(os.path.join(self.fake, name)) as fh:
+                return fh.read().splitlines()
+        except FileNotFoundError:
+            return []
+
+    def listen(self, home, **env):
+        return self.spawn(home, "listen", **self.fenv(**env))
+
+    def settle(self, home, cursor, name):
+        wait_for(lambda: self.cursor(home, name) == cursor, what="cursor %s" % cursor)
+        time.sleep(1.5)  # the ring runs after the cursor and takes about a second
+
+    def stop(self, proc):
+        proc.kill()
+        proc.wait()
+        return proc.stderr.read()
+
+    def test_client_home_rings_one_fixed_line_and_enter(self):
+        self.start_service()
+        home = self.client_home("alpha", doorbell_pane=PANE)
+        self.server_send("alpha", "status", "d1")
+        err = self.stop_after(self.listen(home), home, "1", "out-alpha")
+        self.assertEqual(["TYPED " + RING_LINE, "KEY Enter"], self.lines("sent.log"), err)
+
+    def test_server_home_rings_the_same_way(self):
+        self.start_service(conf={"doorbell_pane": PANE})
+        home = self.client_home("alpha")
+        self.assertEqual(0, self.bus(home, "send", "--kind", "task", "--id", "t-in", "--body", "do it").returncode)
+        err = self.stop_after(self.listen(self.shome), self.shome, "1", "in-alpha")
+        self.assertEqual(["TYPED " + RING_LINE, "KEY Enter"], self.lines("sent.log"), err)
+
+    def stop_after(self, proc, home, cursor, name):
+        self.settle(home, cursor, name)
+        return self.stop(proc)
+
+    def test_a_hostile_body_never_reaches_the_pane(self):
+        self.start_service()
+        home = self.client_home("alpha", doorbell_pane=PANE)
+        body = "$(touch /tmp/pwned); `id` \x1b[2J\x1b]0;x\x07 rm -rf ~"
+        r = self.bus(self.shome, "send", "--kind", "status", "--id", "h1", "--pair", "alpha", "--body", body)
+        self.assertEqual(0, r.returncode, r.stderr)
+        self.stop_after(self.listen(home), home, "1", "out-alpha")
+        self.assertEqual(["TYPED " + RING_LINE, "KEY Enter"], self.lines("sent.log"))
+        for line in self.lines("calls.log"):
+            self.assertNotIn("pwned", line)
+            self.assertNotIn("\x1b", line)
+
+    def test_a_replayed_request_id_rings_nothing(self):
+        self.start_service()
+        home = self.client_home("alpha", doorbell_pane=PANE)
+        self.server_send("alpha", "status", "r1")
+        self.stop_after(self.listen(home), home, "1", "out-alpha")
+        self.assertEqual(2, len(self.lines("sent.log")))
+        # Losing the cursor replays the same id; the home already saved that note.
+        os.remove(os.path.join(home, "state", "fmbus", "cursor", "out-alpha"))
+        self.stop_after(self.listen(home), home, "1", "out-alpha")
+        self.assertEqual(2, len(self.stub_log(home)), "the id was delivered twice")
+        self.assertEqual(2, len(self.lines("sent.log")), "the replay rang again")
+
+    def test_a_ring_problem_never_blocks_the_note_or_the_cursor(self):
+        self.start_service()
+        home = self.client_home("alpha", doorbell_pane=PANE)
+        no_tmux = os.path.join(self.tmp, "no-tmux")
+        os.makedirs(no_tmux)
+        for tool in ("bash", "sh", "env", "cat", "sed", "grep", "tr", "sleep", "dirname", "mktemp", "rm",
+                     "date", "awk", "ps", "head", "tail", "uname", "mkdir", "cut", "wc", "sort"):
+            found = shutil.which(tool)
+            if found:
+                os.symlink(found, os.path.join(no_tmux, tool))
+        cases = {
+            "missing pane": ("no-pane", None, "does not exist"),
+            "failing tmux": ("fail", None, "does not exist"),
+            "missing tmux": (None, no_tmux, "tmux is not installed"),
+        }
+        for n, (name, (flag, path, reason)) in enumerate(cases.items(), 1):
+            for leftover in ("no-pane", "fail"):
+                if os.path.exists(os.path.join(self.fake, leftover)):
+                    os.remove(os.path.join(self.fake, leftover))
+            if flag:
+                self.flag(flag)
+            self.server_send("alpha", "status", "p%d" % n)
+            err = self.stop_after(self.listen(home, path=path), home, str(n), "out-alpha")
+            self.assertIn("p%d" % n, [row[0] for row in self.stub_log(home)], name)
+            self.assertEqual(str(n), self.cursor(home, "out-alpha"), name)
+            self.assertIn(reason, err, name)
+            self.assertEqual([], self.lines("sent.log"), name)
+
+    def test_a_burst_gives_one_ring(self):
+        self.start_service()
+        home = self.client_home("alpha", doorbell_pane=PANE)
+        for n in range(3):
+            self.server_send("alpha", "status", "b%d" % n)
+        self.stop_after(self.listen(home), home, "3", "out-alpha")
+        self.assertEqual(3, len(self.stub_log(home)))
+        self.assertEqual(["TYPED " + RING_LINE, "KEY Enter"], self.lines("sent.log"))
+
+    def test_guards_skip_a_half_typed_composer_and_a_wrong_pane(self):
+        self.start_service()
+        home = self.client_home("alpha", doorbell_pane=PANE, doorbell_match="firstmate")
+        self.composer("pending")
+        self.server_send("alpha", "status", "g1")
+        err = self.stop_after(self.listen(home), home, "1", "out-alpha")
+        self.assertEqual([], self.lines("sent.log"), "a half-typed draft must not get an Enter")
+        self.assertIn("composer", err)
+        self.composer("empty")
+        self.server_send("alpha", "status", "g2")
+        err = self.stop_after(self.listen(home, FAKE_TMUX_TITLE="shell", FAKE_TMUX_CMD="zsh"), home, "2", "out-alpha")
+        self.assertEqual([], self.lines("sent.log"), "a pane that does not match is never rung")
+        self.assertIn("match", err)
+        self.assertIn("g2", [row[0] for row in self.stub_log(home)])
+
+    def test_no_key_means_no_tmux_call(self):
+        self.start_service()
+        home = self.client_home("alpha")
+        self.server_send("alpha", "status", "n1")
+        self.stop_after(self.listen(home), home, "1", "out-alpha")
+        self.assertEqual(["n1"], [row[0] for row in self.stub_log(home)])
+        self.assertFalse(os.path.exists(os.path.join(self.fake, "calls.log")))
 
 
 class FakeService:
