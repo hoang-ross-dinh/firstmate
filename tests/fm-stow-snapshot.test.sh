@@ -123,6 +123,8 @@ test_push_stages_data_and_config_prints_only_the_sha_and_skips_forbidden_paths()
   printf 'd\n' > "$HOME_A/data/.beads/dolt/table"
   printf 't\n' > "$HOME_B/config/service-token"
   printf 'g\n' > "$HOME_A/data/work/.git/HEAD"
+  printf 'outside\n' > "$BOX/outside-file"
+  ln -s "$BOX/outside-file" "$HOME_A/data/link-to-outside"
   snap push
   expect_code 0 "$RC" "a clean fleet must push (stderr: $ERR)"
   head=$(git -C "$REMOTE" rev-parse main)
@@ -136,6 +138,7 @@ test_push_stages_data_and_config_prints_only_the_sha_and_skips_forbidden_paths()
   assert_not_contains "$files" "beads" "no beads data is pushed"
   assert_not_contains "$files" "service-token" "a token file is never pushed"
   assert_not_contains "$files" "work/.git" "a nested git directory is never pushed"
+  assert_not_contains "$files" "link-to-outside" "a symlink is never pushed"
   assert_contains "$ERR" "skipped [key-file] alpha/data/fmbus/certs/box.key" "a skipped path is reported"
   assert_contains "$ERR" "skipped [beads-folder] alpha/data/.beads" "a pruned beads folder is reported"
   pass "push stages data and config, prints only the SHA and skips forbidden paths"
@@ -206,6 +209,30 @@ test_mask_hides_a_credential_in_a_url() {
   pass "mask hides a credential in a URL"
 }
 
+test_a_diverged_remote_is_refused_not_overwritten() {
+  local other head
+  new_fleet diverged
+  snap push
+  # Another writer adds a commit that the stage has not seen.
+  other="$BOX/other"
+  git clone -q -b main "$REMOTE" "$other" 2>/dev/null
+  git -C "$other" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m other
+  git -C "$other" push -q origin HEAD:main
+  head=$(git -C "$REMOTE" rev-parse main)
+  snap push
+  expect_code 1 "$RC" "a diverged remote must refuse"
+  assert_equals "" "$OUT" "a refused push prints no SHA"
+  assert_equals "$head" "$(git -C "$REMOTE" rev-parse main)" "the push never forces"
+  pass "a diverged remote is refused and not overwritten"
+}
+
+test_the_script_installs_no_scheduler_and_opens_no_port() {
+  local hit
+  hit=$(grep -n -i -E 'crontab|launchctl|launchd|systemctl|systemd|0\.0\.0\.0|funnel|tailscale' "$SCRIPT" || true)
+  assert_equals "" "$hit" "no scheduler, no all-interfaces bind, no tunnel"
+  pass "the script installs no scheduler and opens no port"
+}
+
 test_usage_errors_exit_2() {
   new_fleet usage
   snap bogus
@@ -229,4 +256,6 @@ fm_test_run \
   test_the_check_gates_the_commit_when_the_copy_filter_fails \
   test_an_unreachable_remote_fails_without_printing_the_url \
   test_mask_hides_a_credential_in_a_url \
+  test_a_diverged_remote_is_refused_not_overwritten \
+  test_the_script_installs_no_scheduler_and_opens_no_port \
   test_usage_errors_exit_2
