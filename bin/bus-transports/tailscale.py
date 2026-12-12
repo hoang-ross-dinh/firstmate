@@ -25,7 +25,7 @@ as FMBUS_<KEY in upper case>: FMBUS_ENABLED (default true), FMBUS_ROLE
 (client|server), FMBUS_PAIR, FMBUS_PAIRS, FMBUS_URL, FMBUS_SERVER_CERT,
 FMBUS_SERVER_KEY, FMBUS_CLIENT_CERT, FMBUS_CLIENT_KEY, FMBUS_CLIENT_CERTS
 (<pair>:<cert>,...), FMBUS_LISTEN (default 127.0.0.1:8443), FMBUS_QUEUE_DIR,
-FMBUS_DOORBELL_PANE and FMBUS_DOORBELL_MATCH.
+FMBUS_DOORBELL_PANE, FMBUS_DOORBELL_MATCH and FMBUS_PEER_UP_AFTER (minutes).
 The ack and silence limits belong to the front door and are not read here.
 A server home sends and listens with its own server cert and key unless it sets
 a client cert and key. The service trusts those for POST /out and for reading
@@ -73,6 +73,13 @@ listen     The daemon. A client reads GET /out for its pair, a server reads
            (bin/fm-bus-doorbell.sh owns the guards and the fixed line). A
            replayed id rings nothing. At most one ring per 5 seconds. A ring
            that fails or is skipped logs one line and changes nothing else.
+           Each time a stream connects, the listener resends the outbox of
+           that pair (the flush path, original ids). WHEN the stream was down
+           for FMBUS_PEER_UP_AFTER minutes (default 3) or more, it then saves
+           one note "fmbus peer-up pair=<p> down=<14m> resent=<n>" and rings
+           like any new note. A shorter outage saves nothing, and a break
+           saves nothing. Each stream times its own outage, from the moment
+           the listener noticed the break.
 open-tasks One line per task this home sent and that is not finished:
              <task-id>\t<sent_epoch>\t<ack_epoch or ->\t<last_status_epoch or ->
            A task is finished when its done or failed message is received.
@@ -83,8 +90,9 @@ check      GET /health with the client certificate. Exit 0 on 200, 4 otherwise.
 Environment: FM_BUS_INBOX (fm-inbox.sh path), FM_BUS_DOORBELL_GAP (5 s),
 FM_BUS_NET_TIMEOUT (10 s),
 FM_BUS_KEEPALIVE (30 s), FM_BUS_SILENCE_TIMEOUT (90 s), FM_BUS_BACKOFF_MIN
-(1 s) and FM_BUS_BACKOFF_MAX (30 s). FM_BUS_DOORBELL_GAP and the last four exist
-so tests can shrink the ring and stream rules to seconds.
+(1 s), FM_BUS_BACKOFF_MAX (30 s) and FM_BUS_PEER_UP_AFTER_SECONDS (overrides
+the peer-up setting). FM_BUS_DOORBELL_GAP and the last five exist so tests can
+shrink the ring and stream rules to seconds.
 """
 import argparse
 import http.client
@@ -118,7 +126,7 @@ CRED_RE = re.compile(
 KNOWN_KEYS = (
     "enabled", "role", "transport", "pair", "pairs", "url", "remote", "server_cert",
     "server_key", "client_cert", "client_key", "client_certs", "listen", "queue_dir",
-    "ack_limit", "silence_limit", "doorbell_pane", "doorbell_match",
+    "ack_limit", "silence_limit", "doorbell_pane", "doorbell_match", "peer_up_after",
 )
 PEM_RE = re.compile(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.S)
 
@@ -687,29 +695,46 @@ def cmd_send(cfg, args):
     return 4
 
 
-def cmd_flush(cfg, args):
-    cfg.need_exists()
+def flush_outbox(cfg, pair=None):
+    """Resend the queued outbox messages, each with its original id.
+
+    Return (resent, failed). A pair limits it to that pair's messages, so the
+    streams of a server home never resend the same file at the same time.
+    """
     odir = os.path.join(cfg.state, "outbox")
     names = sorted((n for n in os.listdir(odir) if n.endswith(".json")),
                    key=lambda n: (os.stat(os.path.join(odir, n)).st_mtime, n)) if os.path.isdir(odir) else []
-    failed = False
+    resent, failed = 0, False
     for name in names:
         path = os.path.join(odir, name)
         try:
             item = read_json(path)
-            route, pair, msg = item["route"], item["pair"], item["msg"]
+            route, item_pair, msg = item["route"], item["pair"], item["msg"]
+        except FileNotFoundError:
+            continue  # a concurrent send or flush already delivered it
         except (ValueError, KeyError, TypeError):
             os.replace(path, path + ".bad")  # never retry a file nobody can read
             log("set aside an unreadable outbox file: %s" % name)
             continue
-        status = post(cfg, route, pair, msg)
+        if pair is not None and item_pair != pair:
+            continue
+        status = post(cfg, route, item_pair, msg)
         if status == 200:
-            os.remove(path)
+            resent += 1
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
         else:
             failed = True
             if status is None:
                 break  # the service is unreachable: skip the rest instead of waiting per message
-    return 4 if failed else 0
+    return resent, failed
+
+
+def cmd_flush(cfg, args):
+    cfg.need_exists()
+    return 4 if flush_outbox(cfg)[1] else 0
 
 
 def cmd_check(cfg, args):
@@ -735,6 +760,21 @@ def inbox_script():
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fm-inbox.sh")
 
 
+def save_note(cfg, request_id, text):
+    """Save one inbox note. Return True when the note is new to this home."""
+    env = dict(os.environ, FM_HOME=cfg.home)
+    # --json is the only way fm-inbox.sh tells a new note from a replay of a
+    # request id it already saved, and only a new note may ring the doorbell.
+    done = subprocess.run([inbox_script(), "note", "--request-id", request_id, "--json", "-"],
+                          input=text.encode(), env=env, timeout=60, capture_output=True)
+    if done.returncode != 0:
+        raise RuntimeError("fm-inbox.sh note exited %d" % done.returncode)
+    try:
+        return json.loads(done.stdout)["outcome"] == "created"
+    except (ValueError, KeyError, TypeError):
+        return False  # no proof the note is new, so no ring
+
+
 def deliver(cfg, pair, msg):
     """Save the inbox note. Return True when the note is new to this home."""
     head = "fmbus %s pair=%s id=%s re=%s" % (msg["kind"], pair, msg["id"], msg["re"] or "-")
@@ -743,18 +783,7 @@ def deliver(cfg, pair, msg):
     requester = requester_of(cfg, msg["re"])
     if requester:
         head += " requester=" + requester
-    text = "%s\n%s" % (head, msg["body"])
-    env = dict(os.environ, FM_HOME=cfg.home)
-    # --json is the only way fm-inbox.sh tells a new note from a replay of a
-    # request id it already saved, and only a new note may ring the doorbell.
-    done = subprocess.run([inbox_script(), "note", "--request-id", msg["id"], "--json", "-"],
-                          input=text.encode(), env=env, timeout=60, capture_output=True)
-    if done.returncode != 0:
-        raise RuntimeError("fm-inbox.sh note exited %d" % done.returncode)
-    try:
-        return json.loads(done.stdout)["outcome"] == "created"
-    except (ValueError, KeyError, TypeError):
-        return False  # no proof the note is new, so no ring
+    return save_note(cfg, msg["id"], "%s\n%s" % (head, msg["body"]))
 
 
 _ring_lock = threading.Lock()
@@ -860,18 +889,66 @@ def stream_once(cfg, direction, pair, stop, connected):
         conn.close()
 
 
+def peer_up_after(cfg):
+    """Seconds an outage must last before the home hears the peer is back."""
+    if os.environ.get("FM_BUS_PEER_UP_AFTER_SECONDS"):  # lets tests shrink the minutes
+        return env_float("FM_BUS_PEER_UP_AFTER_SECONDS", 180)
+    try:
+        return float(cfg.get("peer_up_after") or 3) * 60  # bin/fm-bus.sh normalizes it to minutes
+    except ValueError:
+        return 180.0
+
+
+def fmt_duration(seconds):
+    seconds = int(seconds)
+    if seconds < 60:
+        return "%ds" % seconds
+    minutes = seconds // 60
+    if minutes < 60:
+        return "%dm" % minutes
+    return "%dh%s" % (minutes // 60, "%dm" % (minutes % 60) if minutes % 60 else "")
+
+
+def announce_peer_up(cfg, pair, outage, resent):
+    """Tell the home the peer is back after a real outage. Best effort."""
+    text = "fmbus peer-up pair=%s down=%s resent=%d" % (pair, fmt_duration(outage), resent)
+    try:
+        fresh = save_note(cfg, "peer-up-%s-%d" % (pair, time.time()), text)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        log("peer-up note failed: %s" % e)
+        return
+    if fresh:
+        ring_doorbell(cfg)
+
+
 def run_stream(cfg, direction, pair, stop):
     low, high = env_float("FM_BUS_BACKOFF_MIN", 1), env_float("FM_BUS_BACKOFF_MAX", 30)
     wait = [low]
+    # When this stream first failed after being up, or from the start. None while it is up.
+    # The clock runs from the moment the listener notices the break, not from the last byte.
+    down = [None]
 
     def connected():
         wait[0] = low  # a good connect resets the backoff
+        outage, down[0] = (None if down[0] is None else time.monotonic() - down[0]), None
+        # Resend on every connect, not only after an outage: a listener that was
+        # stopped while the outbox held messages must not strand them either.
+        try:
+            resent = flush_outbox(cfg, pair)[0]
+        except OSError as e:
+            log("resend failed: %s" % e)
+            resent = 0
+        # A short outage is routine, so only a real one reaches the home.
+        if outage is not None and outage >= peer_up_after(cfg):
+            announce_peer_up(cfg, pair, outage, resent)
 
     while not stop.is_set():
         try:
             stream_once(cfg, direction, pair, stop, connected)
         except (OSError, http.client.HTTPException, RuntimeError, subprocess.SubprocessError) as e:
             log("stream %s/%s broke: %s" % (direction, pair, e))
+        if down[0] is None:
+            down[0] = time.monotonic()
         stop.wait(wait[0])
         wait[0] = min(wait[0] * 2, high)
 

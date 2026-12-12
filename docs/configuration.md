@@ -4242,6 +4242,7 @@ Blank lines and lines that start with `#` are ignored.
 | `server_transport` | The transport the server uses, so status can report a mismatch | none |
 | `doorbell_pane` | `tailscale`, either role: the tmux target the listener rings after it saves a new note, such as `example-session:0.0` (see the [setup guide](remote-message-bus-setup.md#38-ring-an-idle-session-doorbell)) | none, no ring |
 | `doorbell_match` | Text the pane title or current command must contain before the listener rings it | none |
+| `peer_up_after` | `tailscale`, either role: minutes of outage after which a reconnect saves one `fmbus peer-up` note (see the [message bus](remote-message-bus.md#reconnect-and-peer-up)). Accepts `3`, `3m` or `1h` | `3` |
 
 A pair name uses lowercase letters, digits and hyphens.
 `config/fmbus` is not on the config inheritance allowlist, so inheritance never copies it into a secondmate home.

@@ -117,7 +117,7 @@
 #            the name to a routine it already has, never to a shell string.
 # get <key>  Print one value with its default: transport (tailscale), enabled
 #            (true or false), ack_limit (15, minutes), silence_limit (120,
-#            minutes), poll_interval_seconds (60), plus role, pair, pairs, url,
+#            minutes), peer_up_after (3, minutes), poll_interval_seconds (60), plus role, pair, pairs, url,
 #            remote and the other keys. Limits may be written 15, 15m or 2h and
 #            print as minutes. An unset key prints nothing and exits 1, an
 #            unknown key exits 3 (git) or as the Python command says.
@@ -256,6 +256,7 @@ load_conf() {  # sets the globals above; refuses an unusable file
   fi
   minutes ack_limit 15 >/dev/null
   minutes silence_limit 120 >/dev/null
+  minutes peer_up_after 3 >/dev/null
 }
 
 need_conf() {  # an absent file is "off": refuse, because the caller meant to use the bus
@@ -301,9 +302,10 @@ export_conf() {  # every config key becomes FMBUS_<KEY>; limits are normalized t
     v=$(cfg "$k")
     export "FMBUS_$(printf '%s' "$k" | tr '[:lower:]' '[:upper:]')=$v"
   done < "$CONF"
-  export FMBUS_TRANSPORT="$TRANSPORT" FMBUS_ACK_LIMIT FMBUS_SILENCE_LIMIT
+  export FMBUS_TRANSPORT="$TRANSPORT" FMBUS_ACK_LIMIT FMBUS_SILENCE_LIMIT FMBUS_PEER_UP_AFTER
   FMBUS_ACK_LIMIT=$(minutes ack_limit 15)
   FMBUS_SILENCE_LIMIT=$(minutes silence_limit 120)
+  FMBUS_PEER_UP_AFTER=$(minutes peer_up_after 3)
   [ "$ENABLED" -eq 1 ] && FMBUS_ENABLED=true || FMBUS_ENABLED=false
   export FMBUS_ENABLED FM_HOME
 }
@@ -462,7 +464,7 @@ CRED_RE='(glpat-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z
 
 # --- commands ---------------------------------------------------------------
 
-KNOWN_KEYS="transport enabled role remote pair pairs url server_cert server_key client_cert client_key client_certs listen queue_dir server_transport poll_interval_seconds ack_limit silence_limit doorbell_pane doorbell_match"
+KNOWN_KEYS="transport enabled role remote pair pairs url server_cert server_key client_cert client_key client_certs listen queue_dir server_transport poll_interval_seconds ack_limit silence_limit doorbell_pane doorbell_match peer_up_after"
 
 cmd_get() {
   local key=${1:-} v
@@ -474,6 +476,7 @@ cmd_get() {
     enabled) if [ -f "$CONF" ] && [ "$ENABLED" -eq 1 ]; then echo true; else echo false; fi ;;
     ack_limit|ack_limit_minutes) minutes ack_limit 15 ;;
     silence_limit|silence_limit_minutes) minutes silence_limit 120 ;;
+    peer_up_after) minutes peer_up_after 3 ;;
     poll_interval_seconds) interval ;;
     *)
       case " $KNOWN_KEYS " in *" $key "*) ;; *) die 3 "unknown key '$key'" ;; esac

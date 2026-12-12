@@ -102,6 +102,21 @@ test_doorbell() {
   pass "the doorbell rings a fixed line for both roles, skips unsafe panes and never blocks the note or cursor"
 }
 
+test_peer_up_and_resend() {
+  run_cases PeerUpCase.test_a_reconnect_resends_the_outbox_with_the_original_ids \
+    PeerUpCase.test_a_server_listener_resends_only_the_outbox_of_its_own_pair \
+    PeerUpCase.test_the_first_connect_sends_no_peer_up
+  pass "a reconnect resends the outbox with original ids, per pair, and a first connect is silent"
+}
+
+test_peer_up_notification() {
+  run_cases PeerUpCase.test_an_outage_at_the_threshold_sends_one_peer_up_with_length_and_count \
+    PeerUpCase.test_an_outage_below_the_threshold_sends_no_peer_up_but_still_resends \
+    PeerUpCase.test_a_server_home_notifies_for_each_pair_it_listens_on \
+    PeerUpClockCase
+  pass "a peer-up note follows an outage of 3 minutes or more, never a break or a shorter outage, and the setting moves the line"
+}
+
 fm_test_run \
   test_certificates_are_made_by_openssl \
   test_delivery_queue_and_replay \
@@ -110,4 +125,6 @@ fm_test_run \
   test_two_way_tasks \
   test_stream_rules \
   test_input_bounds_and_standard_library \
-  test_doorbell
+  test_doorbell \
+  test_peer_up_and_resend \
+  test_peer_up_notification

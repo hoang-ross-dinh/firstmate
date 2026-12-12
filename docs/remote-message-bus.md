@@ -184,6 +184,20 @@ None of them starts a scheduled job.
 Session start never restarts a loaded agent, so a healthy stream is never cut.
 `disable` removes the agent with the config. While tasks are open it keeps both, so the listener keeps reading until they end.
 
+### Reconnect and peer-up
+
+Each time a listener stream connects, the listener resends the outbox of its pair with the original ids.
+The receiver stores an id once, so a resend never makes a message run twice.
+Each stream times its own outage, from the moment the listener notices the break.
+This holds for both roles, and a server home gets one note for each pair.
+
+- WHEN the outage lasted `peer_up_after` minutes or more (default 3), the listener saves one inbox note after the resend:
+  `fmbus peer-up pair=firstmate-local down=14m resent=2`.
+  It rings the doorbell like any new note.
+- IF the outage was shorter, the listener saves no note, and it still resends the outbox.
+- WHEN the link breaks, the listener saves no note, because the home cannot hear a peer that is gone.
+- The first connect after the listener starts saves no peer-up note, because it has seen no outage.
+
 An idle session wakes in one of two ways.
 
 - The box rings a tmux pane: the listener types one fixed line after it saves a new note (`doorbell_pane`).

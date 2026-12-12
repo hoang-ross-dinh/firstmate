@@ -31,6 +31,7 @@ new_ts() {  # <name>: sets TH (home) and STUB; a tailscale client of pair alpha
   cat > "$STUB" <<SH
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$d/calls"
+printf '%s\n' "\${FMBUS_PEER_UP_AFTER:-}" > "$d/peer-up-env"
 case "\$1" in
   open-tasks) cat "$d/fx/tasks" 2>/dev/null; exit 0 ;;
   check) [ ! -e "$d/fx/ping-fail" ] || exit 4; exit 0 ;;
@@ -68,6 +69,22 @@ test_tailscale_passes_send_open_tasks_and_get_to_the_python_command() {
   t poll 2>&1 | grep -q "does not apply" || fail "poll says it does not apply"
   t ack x1 2>&1 | grep -q "does not apply" || fail "ack says it does not apply"
   pass "tailscale send and open-tasks run the transport script; poll and ack do not apply"
+}
+
+test_peer_up_after_defaults_to_three_minutes_and_reaches_the_transport() {
+  new_ts ts-peerup
+  assert_equals "3" "$(t get peer_up_after)" "default is 3 minutes"
+  t status >/dev/null
+  assert_equals "3" "$(cat "$TD/peer-up-env")" "the transport gets the default in minutes"
+  printf 'peer_up_after=5m\n' >> "$TH/config/fmbus"
+  assert_equals "5" "$(t get peer_up_after)" "a configured value prints as minutes"
+  t status >/dev/null
+  assert_equals "5" "$(cat "$TD/peer-up-env")" "the transport gets the configured minutes"
+  printf 'peer_up_after=soon\n' >> "$TH/config/fmbus"
+  local rc=0
+  t get peer_up_after >/dev/null 2>&1 || rc=$?
+  expect_code 2 "$rc" "a bad value is refused"
+  pass "peer_up_after defaults to 3 minutes, accepts 5m and reaches the transport"
 }
 
 test_tailscale_send_refusals_never_reach_the_python_command() {
@@ -321,6 +338,7 @@ test_doorbell_keys_are_written_kept_and_checked() {
 fm_test_run \
   test_default_transport_is_tailscale_and_the_file_is_written \
   test_tailscale_passes_send_open_tasks_and_get_to_the_python_command \
+  test_peer_up_after_defaults_to_three_minutes_and_reaches_the_transport \
   test_tailscale_send_refusals_never_reach_the_python_command \
   test_tailscale_enable_refuses_unsafe_values \
   test_old_gitbus_config_is_refused_with_the_rename \

@@ -852,5 +852,188 @@ class StreamRulesCase(Base):
         self.assertLess(max(gaps), 0.7, "each good connect restarts the wait at the minimum: %s" % gaps)
 
 
+class PeerUpCase(Base):
+    """A reconnect resends the outbox, and only a real outage tells the home the peer is back."""
+
+    def peer_ups(self, home):
+        return [row for row in self.stub_log(home) if "peer-up" in row[2]]
+
+    def outbox(self, home):
+        return sorted(os.listdir(os.path.join(home, "state", "fmbus", "outbox")))
+
+    def warm(self, home):
+        """Prove the listener on <home> is connected: a message pushed through the service reaches its inbox."""
+        if home == self.shome:
+            sender = self.client_home("alpha")
+            self.assertEqual(0, self.bus(sender, "send", "--kind", "status", "--id", "warm").returncode)
+        else:
+            self.server_send("alpha", "status", "warm")
+        wait_for(lambda: any(r[0] == "warm" for r in self.stub_log(home)), what="the listener to connect")
+
+    def notes(self, home):
+        return [row for row in self.stub_log(home) if row[0] != "warm"]
+
+    def break_link_and_queue(self, home, *ids):
+        """Stop the service, then queue messages that cannot be delivered. Return the port."""
+        port = self.port
+        self.kill_service()
+        for mid in ids:
+            self.assertEqual(4, self.bus(home, "send", "--kind", "status", "--id", mid).returncode)
+        return port
+
+    def test_a_reconnect_resends_the_outbox_with_the_original_ids(self):
+        self.start_service()
+        home = self.client_home("alpha")
+        listener = self.spawn(home, "listen")
+        self.warm(home)
+        port = self.break_link_and_queue(home, "q1", "q2")
+        self.assertEqual(["q1.json", "q2.json"], self.outbox(home))
+        self.start_service(port=port)
+        wait_for(lambda: len(self.queue_lines("alpha", "in")) == 2, what="the resend")
+        self.assertEqual(["q1", "q2"], [m["id"] for m in self.queue_lines("alpha", "in")])
+        self.assertEqual([], self.outbox(home))
+        self.assertIsNone(listener.poll())
+
+    def test_a_server_listener_resends_only_the_outbox_of_its_own_pair(self):
+        self.start_service()
+        listener = self.spawn(self.shome, "listen")
+        self.warm(self.shome)
+        port = self.port
+        self.kill_service()
+        for pair, mid in (("alpha", "sa"), ("beta", "sb")):
+            r = self.bus(self.shome, "send", "--kind", "status", "--id", mid, "--pair", pair)
+            self.assertEqual(4, r.returncode, r.stderr)
+        self.start_service(port=port)
+        wait_for(lambda: self.queue_lines("alpha", "out") and self.queue_lines("beta", "out"), what="both resends")
+        self.assertEqual(["sa"], [m["id"] for m in self.queue_lines("alpha", "out")])
+        self.assertEqual(["sb"], [m["id"] for m in self.queue_lines("beta", "out")])
+        self.assertEqual([], self.outbox(self.shome))
+        listener.kill()
+
+    def test_an_outage_at_the_threshold_sends_one_peer_up_with_length_and_count(self):
+        self.start_service()
+        home = self.client_home("alpha")
+        self.spawn(home, "listen", FM_BUS_PEER_UP_AFTER_SECONDS="1")
+        self.warm(home)
+        port = self.break_link_and_queue(home, "p1", "p2")
+        time.sleep(1.6)
+        self.assertEqual([], self.notes(home), "a break sends no notification")
+        self.start_service(port=port)
+        wait_for(lambda: self.peer_ups(home), what="the peer-up note")
+        time.sleep(1.5)  # a second note would show up by now
+        rows = self.peer_ups(home)
+        self.assertEqual(1, len(rows), rows)
+        self.assertRegex(rows[0][2], r"^fmbus peer-up pair=alpha down=[1-9]\d*s resent=2$")
+        self.assertEqual(2, len(self.queue_lines("alpha", "in")))
+
+    def test_an_outage_below_the_threshold_sends_no_peer_up_but_still_resends(self):
+        self.start_service()
+        home = self.client_home("alpha")
+        self.spawn(home, "listen", FM_BUS_PEER_UP_AFTER_SECONDS="30")
+        self.warm(home)
+        port = self.break_link_and_queue(home, "s1")
+        self.start_service(port=port)
+        wait_for(lambda: self.queue_lines("alpha", "in"), what="the resend")
+        time.sleep(1.5)
+        self.assertEqual([], self.notes(home), "a short outage tells the home nothing")
+
+    def test_a_server_home_notifies_for_each_pair_it_listens_on(self):
+        self.start_service()
+        self.spawn(self.shome, "listen", FM_BUS_PEER_UP_AFTER_SECONDS="1")
+        self.warm(self.shome)
+        port = self.port
+        self.kill_service()
+        self.assertEqual(4, self.bus(self.shome, "send", "--kind", "status", "--id", "sx", "--pair", "alpha").returncode)
+        time.sleep(1.6)
+        self.start_service(port=port)
+        wait_for(lambda: len(self.peer_ups(self.shome)) == 2, what="one note for each pair")
+        texts = sorted(row[2] for row in self.peer_ups(self.shome))
+        self.assertRegex(texts[0], r"^fmbus peer-up pair=alpha down=\d+s resent=1$")
+        self.assertRegex(texts[1], r"^fmbus peer-up pair=beta down=\d+s resent=0$")
+
+    def test_the_first_connect_sends_no_peer_up(self):
+        self.start_service()
+        home = self.client_home("alpha")
+        self.spawn(home, "listen", FM_BUS_PEER_UP_AFTER_SECONDS="0.01")
+        self.warm(home)
+        time.sleep(1)
+        self.assertEqual([], self.notes(home))
+
+
+class PeerUpClockCase(unittest.TestCase):
+    """The 3 minute boundary and the setting, driven on a fake clock with no waiting."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("tailscale_under_test", BUS)
+        cls.ts = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.ts)
+
+    def run_outage(self, seconds, conf=None, resent=2):
+        """Break once, wait <seconds> on a fake clock, reconnect. Return the announce calls."""
+        ts = self.ts
+        clock = [1000.0]
+        calls = []
+
+        class Stop:
+            done = False
+
+            def is_set(self):
+                return self.done
+
+            def set(self):
+                self.done = True
+
+            def wait(self, _timeout):
+                clock[0] += seconds  # the whole outage passes while the listener backs off
+
+        stop = Stop()
+        attempts = [0]
+
+        def stream_once(cfg, direction, pair, stop_, connected):
+            attempts[0] += 1
+            if attempts[0] == 1:
+                raise ConnectionError("link broke")
+            connected()
+            stop.set()
+
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("FM_BUS_", "FMBUS_"))}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(ts, "stream_once", stream_once), \
+                mock.patch.object(ts.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(ts, "flush_outbox", lambda cfg, pair=None: (resent, False)), \
+                mock.patch.object(ts, "announce_peer_up", lambda *a: calls.append(a)), \
+                mock.patch.object(ts, "log", lambda text: None):
+            cfg = ts.Config("/nonexistent")
+            cfg.conf = dict(conf or {})
+            ts.run_stream(cfg, "out", "alpha", stop)
+        return calls
+
+    def test_three_minutes_notifies_and_just_under_does_not(self):
+        self.assertEqual([], self.run_outage(179.9))
+        calls = self.run_outage(180)
+        self.assertEqual(1, len(calls))
+        self.assertEqual(("alpha", 180, 2), calls[0][1:])
+
+    def test_the_setting_moves_the_boundary(self):
+        self.assertEqual([], self.run_outage(299, conf={"peer_up_after": "5"}))
+        self.assertEqual(1, len(self.run_outage(300, conf={"peer_up_after": "5"})))
+        self.assertEqual(1, len(self.run_outage(60, conf={"peer_up_after": "1"})))
+
+    def test_a_bad_setting_falls_back_to_three_minutes(self):
+        self.assertEqual([], self.run_outage(179, conf={"peer_up_after": "soon"}))
+        self.assertEqual(1, len(self.run_outage(180, conf={"peer_up_after": "soon"})))
+
+    def test_the_note_names_the_outage_length_and_the_resent_count(self):
+        ts = self.ts
+        saved = []
+        with mock.patch.object(ts, "save_note", lambda cfg, rid, text: saved.append((rid, text)) or False):
+            ts.announce_peer_up(ts.Config("/nonexistent"), "firstmate-local", 14 * 60 + 20, 2)
+            ts.announce_peer_up(ts.Config("/nonexistent"), "firstmate-local", 3660, 0)
+        self.assertEqual("fmbus peer-up pair=firstmate-local down=14m resent=2", saved[0][1])
+        self.assertEqual("fmbus peer-up pair=firstmate-local down=1h1m resent=0", saved[1][1])
+        self.assertTrue(saved[0][0].startswith("peer-up-firstmate-local-"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -607,6 +607,7 @@ Exit codes: 0 success, 1 `get` found no value, 2 usage or config error, 3 refuse
 | Listener log: `tailscale: doorbell skipped: pane <target> does not exist` | `doorbell_pane` names no live pane, or the tmux server is down. | Run `tmux list-panes -a` and correct the key with `enable --doorbell-pane`. Restart the listener. |
 | Listener log: `tailscale: doorbell skipped: the composer of pane <target> is <state>, not empty` | The session holds a half-typed draft, or its composer is not recognized. | No action. The next typed turn drains the inbox. |
 | Listener log: `tailscale: doorbell failed: tmux is not installed` | The listener runs with a `PATH` that has no tmux. | Start the listener from a shell where `tmux` resolves, then restart it. |
+| Inbox note: `fmbus peer-up pair=<p> down=<time> resent=<n>` | The listener reconnected after an outage of `peer_up_after` minutes or more and resent `n` queued messages. | No action. Raise or lower the limit with `peer_up_after` in `config/fmbus` (minutes, default `3`), then restart the listener. |
 | Service log: `connection from <ip> refused: ... | A client with an unknown certificate called the service. | Check the exchanged `.crt` files. |
 
 ## 8. Security
