@@ -25,6 +25,8 @@
 #   fm-bus.sh ack <id>
 #   fm-bus.sh open-tasks
 #   fm-bus.sh get <key>
+#   fm-bus.sh run serve|listen           (foreground daemon entry for a supervisor)
+#   fm-bus.sh ensure-agent               (macOS client: load the launchd agent if missing)
 #
 # limits: --ack-limit-minutes N, --silence-limit-minutes N,
 #         --poll-interval-seconds N (git transport only),
@@ -119,6 +121,32 @@
 #            remote and the other keys. Limits may be written 15, 15m or 2h and
 #            print as minutes. An unset key prints nothing and exits 1, an
 #            unknown key exits 3 (git) or as the Python command says.
+#
+# run        The foreground entry for the two daemons, so no wrapper script is
+#            needed. It reads config/fmbus, exports every key as FMBUS_<KEY>,
+#            sets FM_BUS_INBOX to the fm-inbox.sh next to this script (a value
+#            already in the environment wins) and execs the tailscale transport
+#            with --home <home>, so status finds the process. "run serve" needs
+#            role=server. "run listen" works for both roles, and keeps working
+#            after disable while tasks are open. The git transport has no daemon:
+#            run refuses it with exit 3. A supervisor owns restarts and logs.
+# launchd    WHERE the OS is macOS and the home is a tailscale client, enable
+#            writes a user launchd agent and loads it. The agent runs
+#            "fm-bus.sh run listen" with RunAtLoad and KeepAlive and nothing
+#            else: no interval, calendar or watch key, so it only keeps the
+#            listener alive and starts no scheduled job. The plist is
+#            ~/Library/LaunchAgents/com.example.firstmate-bus.<home folder
+#            name>.plist, rewritten by every enable that has options (so a
+#            moved home or checkout is repaired), with absolute paths of this
+#            checkout and the home and logs under state/. Two homes whose
+#            folders have the same name would share a label: enable refuses
+#            that while the first home still exists. disable removes the agent
+#            together with the config. With open tasks disable keeps both, so
+#            the listener keeps reading (M-5). Other systems and the server
+#            role install nothing. ensure-agent loads a missing agent for an
+#            enabled client and does nothing when it is loaded, so session
+#            start never restarts a healthy listener. FM_BUS_OS overrides the
+#            OS name (tests) and FM_BUS_LAUNCHD_DIR the plist folder.
 #
 # The role is only ever read from config/fmbus. It is never inferred from a
 # host name or an environment variable, and config/fmbus is not on the config
@@ -303,6 +331,130 @@ proc_running() {  # <sub>: is "tailscale.py <sub>" running for this home?
   return 1
 }
 
+# --- launchd agent (macOS client) --------------------------------------------
+
+bus_os() { printf '%s\n' "${FM_BUS_OS:-$(uname -s)}"; }
+
+# The agent only exists to keep "run listen" alive, so it applies exactly where a
+# listener runs under a user session: a tailscale client on macOS.
+agent_applies() { [ "$(bus_os)" = Darwin ] && [ "$ROLE" = client ] && [ "$TRANSPORT" = tailscale ]; }
+
+# The label comes from the home folder name, not its full path: a moved home keeps
+# its label, so enable rewrites the one plist instead of leaving a second agent
+# that still points at the old path.
+agent_label() {
+  local slug
+  slug=$(basename "$FM_HOME" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g; s/--*/-/g; s/^-//; s/-$//')
+  printf 'com.example.firstmate-bus.%s\n' "${slug:-home}"
+}
+
+agent_plist() { printf '%s/%s.plist\n' "${FM_BUS_LAUNCHD_DIR:-$HOME/Library/LaunchAgents}" "$(agent_label)"; }
+
+launchctl_cmd() {
+  command -v launchctl >/dev/null 2>&1 || die 3 "launchctl was not found: the launchd agent needs macOS"
+  launchctl "$@"
+}
+
+agent_loaded() { launchctl_cmd list "$(agent_label)" >/dev/null 2>&1; }
+
+xml_escape() { printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
+xml_unescape() { printf '%s' "$1" | sed 's/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g'; }
+
+agent_plist_home() {  # the FM_HOME an installed plist was written for
+  local v
+  v=$(sed -n 's|.*<key>FM_HOME</key><string>\(.*\)</string>.*|\1|p' "$1" | head -n1)
+  xml_unescape "$v"
+}
+
+agent_write_plist() {
+  local plist tmp log
+  plist=$(agent_plist)
+  log=$(xml_escape "$STATE/fmbus-listen.log")
+  mkdir -p "$(dirname "$plist")" "$STATE"
+  tmp=$(mktemp "$plist.XXXXXX")
+  # No StartInterval, StartCalendarInterval, WatchPaths or QueueDirectories: the
+  # agent keeps a process alive and must never start a scheduled job (D-8). launchd
+  # gives an agent a bare PATH, so the enabling shell's PATH is stored for python3.
+  cat > "$tmp" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$(agent_label)</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$(xml_escape "$SCRIPT_DIR/fm-bus.sh")</string>
+    <string>run</string>
+    <string>listen</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>FM_HOME</key><string>$(xml_escape "$FM_HOME")</string>
+    <key>PATH</key><string>$(xml_escape "$PATH")</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>$log</string>
+  <key>StandardErrorPath</key><string>$log</string>
+</dict>
+</plist>
+EOF
+  chmod 644 "$tmp"
+  mv -f "$tmp" "$plist"
+}
+
+# <rewrite 1|0>: 1 always writes the plist and reloads a loaded agent, so a new
+# config or a moved home takes effect. 0 only loads a missing agent.
+agent_install() {
+  local rewrite=$1 plist old uid
+  plist=$(agent_plist)
+  if [ "$rewrite" -eq 0 ] && agent_loaded; then return 0; fi
+  if [ -f "$plist" ]; then
+    old=$(agent_plist_home "$plist")
+    if [ -n "$old" ] && [ "$old" != "$FM_HOME" ] && [ -d "$old" ]; then
+      die 3 "the launchd label $(agent_label) belongs to the home $old, which still exists: give this home a folder name of its own"
+    fi
+  fi
+  uid=$(id -u)
+  agent_write_plist
+  # bootstrap fails when the label is already loaded, so unload first.
+  if agent_loaded; then launchctl_cmd bootout "gui/$uid/$(agent_label)" >/dev/null 2>&1 || true; fi
+  launchctl_cmd bootstrap "gui/$uid" "$plist" || die 4 "launchctl could not load $plist"
+  echo "agent: loaded $(agent_label)"
+}
+
+agent_remove() {
+  local plist
+  plist=$(agent_plist)
+  [ "$(bus_os)" = Darwin ] || return 0
+  if command -v launchctl >/dev/null 2>&1 && agent_loaded; then
+    launchctl_cmd bootout "gui/$(id -u)/$(agent_label)" >/dev/null 2>&1 || die 4 "launchctl could not unload $(agent_label)"
+  fi
+  if [ -f "$plist" ]; then rm -f "$plist"; echo "agent: removed $(agent_label)"; fi
+}
+
+cmd_ensure_agent() {
+  refuse_old_config
+  [ -f "$CONF" ] || return 0
+  load_conf
+  [ "$ENABLED" -eq 1 ] || return 0
+  agent_applies || return 0
+  agent_install 0
+}
+
+cmd_run() {
+  local verb=${1:-}
+  case "$verb" in serve|listen) ;; *) die 2 "run needs serve or listen" ;; esac
+  need_conf
+  [ "$TRANSPORT" = tailscale ] || die 3 "transport=git has no daemon: the monitoring source polls the bus remote"
+  [ "$verb" != serve ] || [ "$ROLE" = server ] || die 3 "run serve needs role=server in $CONF"
+  [ -x "$TAILSCALE" ] || die 3 "the transport script $TAILSCALE is not executable"
+  export_conf
+  # An explicit path, so the daemon never depends on where the transport script lives.
+  export FM_BUS_INBOX="${FM_BUS_INBOX:-$SCRIPT_DIR/fm-inbox.sh}"
+  exec "$TAILSCALE" "$verb" --home "$FM_HOME"
+}
+
 CRED_RE='(glpat-[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-ant-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9]{32,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|[Aa]uthorization:[[:space:]]*(Bearer|Basic)[[:space:]]+[A-Za-z0-9._~+/=-]{12,}|://[^/[:space:]@]+:[^/[:space:]@]+@|(password|passwd|secret|token|api[_-]?key)[A-Za-z_-]*[[:space:]]*=[[:space:]]*[^[:space:]]{8,})'
 
 # --- commands ---------------------------------------------------------------
@@ -374,6 +526,7 @@ cmd_enable() {
     load_conf
     set_enabled true
     echo "enabled"
+    if agent_applies; then agent_install 0; fi
     return 0
   fi
   while [ "$#" -gt 0 ]; do
@@ -480,6 +633,9 @@ cmd_enable() {
   load_conf
   [ "$TRANSPORT" != git ] || interval >/dev/null
   echo "enabled role=$role transport=$transport"
+  # A home that is no longer a macOS tailscale client must not keep an agent
+  # that runs a listener for its old role.
+  if agent_applies; then agent_install 1; else agent_remove; fi
 }
 
 
@@ -503,6 +659,7 @@ cmd_disable() {
   if [ "$n" = 0 ]; then
     rm -f "$CONF"
     echo "disabled: config removed"
+    agent_remove
     return 0
   fi
   # Open tasks keep the home reading its inbound messages; only new tasks stop.
@@ -647,6 +804,14 @@ cmd_status() {
     return 0
   fi
   [ -z "$(cfg doorbell_pane)" ] || echo "doorbell: $(cfg doorbell_pane)"
+  if agent_applies; then
+    if agent_loaded; then
+      echo "agent: loaded $(agent_label)"
+    else
+      echo "agent: not loaded $(agent_label)"
+      if [ "$ENABLED" -eq 1 ]; then echo "problem: the launchd agent is not loaded: run fm-bus.sh enable"; fi
+    fi
+  fi
   if proc_running listen; then
     echo "listener: running"
   else
@@ -683,6 +848,8 @@ case "$cmd" in
   status) cmd_status "$@" ;;
   certs) cmd_certs "$@" ;;
   op) cmd_op ;;
+  run) cmd_run "$@" ;;
+  ensure-agent) cmd_ensure_agent ;;
   get) cmd_get "$@" ;;
   send)
     need_conf
