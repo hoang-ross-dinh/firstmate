@@ -9,6 +9,17 @@ GB="$ROOT/bin/fm-bus.sh"
 TMP_ROOT=$(fm_test_tmproot fm-bus)
 fm_git_identity
 
+# A tailscale client enable now installs a launchd agent on macOS. A fake
+# launchctl on PATH and a temporary HOME keep every test here off the real
+# launchd and the real ~/Library; the agent itself is proven in
+# tests/fm-bus-run-launchd.test.sh.
+FAKE_BIN="$TMP_ROOT/fakebin"
+mkdir -p "$FAKE_BIN" "$TMP_ROOT/home-dir"
+printf '#!/usr/bin/env bash\n[ "${1:-}" != list ] || exit 113\nexit 0\n' > "$FAKE_BIN/launchctl"
+chmod +x "$FAKE_BIN/launchctl"
+export HOME="$TMP_ROOT/home-dir"
+export PATH="$FAKE_BIN:$PATH"
+
 # --- transport=tailscale, against a stub of the Python command ---------------
 
 # The stub logs each call and answers from fixture files, so no service runs.

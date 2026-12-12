@@ -754,6 +754,11 @@ if [ "$READ_ONLY" -eq 0 ]; then
   # session-start result. A context re-emit is not another session start.
   if [ "$REEMIT" -eq 0 ]; then
     "$SCRIPT_DIR/fm-home-summary-refresh.sh" --best-effort || true
+    # Bus listener agent (macOS client): load it again only when it is missing.
+    # ensure-agent does nothing for a home without an enabled bus and never
+    # restarts a loaded agent, so a healthy listener keeps its stream. Silent and
+    # best effort: bin/fm-bus.sh status reports a listener that stays down.
+    FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-bus.sh" ensure-agent >/dev/null 2>&1 || true
   fi
   # Every network call and the potentially slow inactive-outcome startup scan
   # are launched HERE, detached and bounded, so they run concurrently with the
