@@ -1384,6 +1384,26 @@
     {
       "path": "openspec/specs/size-work/spec.md",
       "audience": "maintainer-architecture"
+    },
+    {
+      "path": ".claude/rules/recap-board.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-board-item-speed/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-board-item-speed/specs/board-item-script/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-board-item-speed/specs/recap-iteration-log/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-board-item-speed/tasks.md",
+      "audience": "maintainer-architecture"
     }
   ]
 }
