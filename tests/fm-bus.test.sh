@@ -183,6 +183,63 @@ test_certs_keeps_the_private_key_private() {
   pass "certs makes a self-signed pair, keeps the key at mode 600 and prints only the certificate path"
 }
 
+test_task_options_route_requester_and_op() {
+  new_ts opt
+  local rc=0 calls
+  : > "$TD/calls"
+  t send --kind task --route mate-x --requester mate-y --op demo-op --body "rest of body" >/dev/null || fail "task options"
+  calls=$(cat "$TD/calls")
+  assert_contains "$calls" "--route mate-x" "route passes through"
+  assert_contains "$calls" "--requester mate-y" "requester passes through"
+  assert_contains "$calls" "--body op: demo-op" "op becomes the first body line"
+  assert_equals "op: demo-op" "$(sed -n 's/.*--body \(op: demo-op\)$/\1/p' "$TD/calls" | head -1)" "the op line stands alone on its line"
+  : > "$TD/calls"
+  for bad in "--kind task --op Bad_Name" "--kind task --op 'rm -rf'" "--kind status --op demo" \
+             "--kind task --route Bad_Mate" "--kind task --requester 'x y'" "--kind ack --requester mate-y" "--kind status --route mate-x"; do
+    rc=0
+    eval "t send $bad" >/dev/null 2>&1 || rc=$?
+    expect_code 3 "$rc" "refused: $bad"
+  done
+  assert_equals "" "$(cat "$TD/calls")" "no refused option reached the transport"
+  pass "route, requester and op are validated and passed on; a bad one never reaches the transport"
+}
+
+test_op_reads_the_first_body_line() {
+  new_ts opp
+  local rc=0
+  assert_equals "stow-cluster" "$(printf 'op: stow-cluster\nmore\n' | t op)" "op name"
+  for body in 'hello' 'op:stow-cluster' 'op: Bad Name' 'op: rm -rf /' 'op: a;b' $'\nop: late' 'op: ' 'OP: demo'; do
+    rc=0
+    out=$(printf '%s\n' "$body" | t op) || rc=$?
+    expect_code 1 "$rc" "no op in: $body"
+    assert_equals "" "$out" "nothing printed for: $body"
+  done
+  pass "op prints a valid first-line op name and nothing for any other body"
+}
+
+test_git_transport_refuses_the_tailscale_only_options() {
+  local home="$TMP_ROOT/gitopt" rc
+  mkdir -p "$home"
+  FM_HOME="$home" "$GB" enable --transport git --role client --remote "$home/none.git" --pair alpha >/dev/null || fail "git enable"
+  for o in "--route mate-x" "--requester mate-y"; do
+    rc=0
+    # shellcheck disable=SC2086
+    FM_HOME="$home" "$GB" send --kind task $o >/dev/null 2>&1 || rc=$?
+    expect_code 3 "$rc" "git transport and $o"
+  done
+  pass "the git transport refuses --route and --requester with a clear exit"
+}
+
+test_status_flags_more_than_one_pair() {
+  local home="$TMP_ROOT/pairs"
+  mkdir -p "$home"
+  FM_HOME="$home" "$GB" enable --role server --pairs fm-local --server-cert a --server-key b --client-certs fm-local:c >/dev/null
+  case "$(FM_HOME="$home" "$GB" status 2>/dev/null)" in *"more than one pair"*) fail "one pair is the rule" ;; esac
+  FM_HOME="$home" "$GB" enable --role server --pairs fm-local,other --server-cert a --server-key b --client-certs fm-local:c,other:d >/dev/null
+  assert_contains "$(FM_HOME="$home" "$GB" status 2>/dev/null)" "problem: more than one pair" "a second pair is flagged"
+  pass "status flags a server with more than one pair"
+}
+
 fm_test_run \
   test_default_transport_is_tailscale_and_the_file_is_written \
   test_tailscale_passes_send_open_tasks_and_get_to_the_python_command \
@@ -192,4 +249,8 @@ fm_test_run \
   test_transport_change_with_open_tasks_is_refused \
   test_tailscale_disable_keeps_the_file_while_tasks_are_open \
   test_status_reports_mismatch_listener_and_ping \
-  test_certs_keeps_the_private_key_private
+  test_certs_keeps_the_private_key_private \
+  test_task_options_route_requester_and_op \
+  test_op_reads_the_first_body_line \
+  test_git_transport_refuses_the_tailscale_only_options \
+  test_status_flags_more_than_one_pair

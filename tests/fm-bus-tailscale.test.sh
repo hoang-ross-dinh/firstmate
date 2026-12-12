@@ -61,6 +61,17 @@ test_listener_and_cursor() {
   pass "the listener writes the cursor after the inbox note, and open-tasks and check work"
 }
 
+test_two_way_tasks() {
+  run_cases BusCase.test_a_task_sent_by_the_server_is_tracked_and_its_receipts_return \
+    BusCase.test_the_route_hint_travels_with_the_task_and_reaches_the_note \
+    BusCase.test_a_message_without_a_route_keeps_the_old_wire_shape \
+    BusCase.test_route_and_requester_are_checked \
+    BusCase.test_a_server_with_one_pair_needs_no_pair_flag_and_a_disabled_server_sends_no_task \
+    BusCase.test_two_pairs_still_need_the_pair_flag \
+    BusCase.test_only_the_box_writes_the_out_queue
+  pass "either main sends a task and tracks it, the route hint and requester work, and only the box writes out"
+}
+
 test_stream_rules() {
   run_cases BusCase.test_keepalive_comment_while_a_stream_is_open \
     StreamRulesCase.test_a_silent_stream_is_dropped_after_the_silence_limit_and_reconnects \
@@ -82,5 +93,6 @@ fm_test_run \
   test_delivery_queue_and_replay \
   test_authentication \
   test_listener_and_cursor \
+  test_two_way_tasks \
   test_stream_rules \
   test_input_bounds_and_standard_library

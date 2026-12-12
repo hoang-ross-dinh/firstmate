@@ -17,7 +17,9 @@
 #   fm-bus.sh status
 #   fm-bus.sh certs [--role client|server] [--host <dns-name>]...
 #   fm-bus.sh send --kind <kind> [--re <task-id>] [--id <id>] [--pair <pair>]
-#                    [--dir in|out] [--body <text> | --body-file <file|->]
+#                    [--dir in|out] [--route <mate>] [--requester <mate>] [--op <name>]
+#                    [--body <text> | --body-file <file|->]
+#   fm-bus.sh op                         (read a task body on stdin, print its op name)
 #   fm-bus.sh poll
 #   fm-bus.sh ack <id>
 #   fm-bus.sh open-tasks
@@ -67,7 +69,16 @@
 #            (git: acked). Both transports print the same four fields. It reads
 #            local state only and never touches the network. Prints nothing
 #            when none.
-# send       Git: commit one message to the branch this role writes, then push
+# send       Either main may send a task, and the sender owns it: the ack, done
+#            and failed come back and close it.
+#            --route <mate> (task only, tailscale) is a hint: the receiving main
+#            may ignore it and route by scope. --requester <mate> (task only,
+#            tailscale) records the local mate that asked, in the sender's own
+#            record only; the note for each message about the task names it, so
+#            the main can pass the result back. --op <name> (task only,
+#            tailscale) makes the first body line "op: <name>". The git transport
+#            carries none of the three and refuses --route and --requester.
+#            Git: commit one message to the branch this role writes, then push
 #            it. It prints "delivered <id> <branch>" and exits 0 only when git
 #            push exits 0. When the push fails it keeps the commit queued,
 #            prints nothing on stdout, names the id on stderr and exits 4. Run
@@ -88,6 +99,10 @@
 #            data/fmbus/certs (key mode 600, never printed, never copied), and
 #            print only the public certificate path. A server needs --host with
 #            its tailnet DNS name. An existing pair is kept, never replaced.
+# op         Read a task body on stdin. When its first line is exactly
+#            "op: <name>" with a name of lowercase letters, digits and hyphens,
+#            print the name. Otherwise print nothing and exit 1. A receiver maps
+#            the name to a routine it already has, never to a shell string.
 # get <key>  Print one value with its default: transport (tailscale), enabled
 #            (true or false), ack_limit (15, minutes), silence_limit (120,
 #            minutes), poll_interval_seconds (60), plus role, pair, pairs, url,
@@ -465,7 +480,7 @@ cmd_disable() {
 # --- tailscale send ---------------------------------------------------------
 
 ts_send() {
-  local kind="" id="" re="" body="" have_body=0 body_file="" args=()
+  local kind="" id="" re="" body="" have_body=0 body_file="" args=() op="" route="" requester=""
   while [ "$#" -gt 0 ]; do
     [ "$#" -ge 2 ] || die 2 "$1 needs a value"
     case "$1" in
@@ -474,6 +489,9 @@ ts_send() {
       --re) re=$2 ;;
       --body) body=$2; have_body=1; shift 2; continue ;;
       --body-file) body_file=$2; have_body=1; shift 2; continue ;;
+      --op) op=$2; shift 2; continue ;;
+      --route) route=$2 ;;
+      --requester) requester=$2 ;;
       --pair) ;;
       *) die 2 "unknown send option '$1'" ;;
     esac
@@ -487,8 +505,16 @@ ts_send() {
   if [ "$kind" = task ] && [ "$ENABLED" -eq 0 ]; then
     die 3 "the message bus is disabled: no new task is sent"
   fi
+  # A name only: it is dispatched on by the receiver, so it must never hold a command.
+  [ -z "$route" ] || { [ "$kind" = task ] && valid_name "$route"; } || die 3 "--route names one mate and only a task takes it"
+  [ -z "$requester" ] || { [ "$kind" = task ] && valid_name "$requester"; } || die 3 "--requester names one mate and only a task takes it"
+  [ -z "$op" ] || { [ "$kind" = task ] && valid_name "$op"; } || die 3 "--op is a name of lowercase letters, digits and hyphens and only a task takes it"
   if [ -n "$body_file" ]; then
     if [ "$body_file" = - ]; then body=$(cat); else body=$(cat "$body_file") || die 2 "cannot read $body_file"; fi
+  fi
+  if [ -n "$op" ]; then
+    body="op: $op${body:+$'\n'$body}"
+    have_body=1
   fi
   [ "${#body}" -le "$MAX_BODY" ] || die 3 "the message body is over $MAX_BODY bytes: reference code and data, do not paste them"
   if printf '%s\n' "$body" | grep -Eq "$CRED_RE"; then
@@ -568,6 +594,8 @@ cmd_status() {
   n=$(open_count)
   echo "transport: $TRANSPORT"
   echo "role: $ROLE"
+  # R3-2: the bus joins exactly two main firstmates, so a second pair means a third party.
+  case "$ROLE:$PAIRS" in server:*" "*) echo "problem: more than one pair: only the two main firstmates use the bus" ;; esac
   if [ "$ENABLED" -eq 1 ]; then echo "enabled: true"; else echo "enabled: false"; fi
   echo "open tasks: $n"
   if [ "$ROLE" = client ]; then
@@ -598,6 +626,15 @@ cmd_status() {
   return 0
 }
 
+cmd_op() {
+  local first
+  IFS= read -r first || true
+  case "$first" in "op: "*) ;; *) exit 1 ;; esac
+  first=${first#op: }
+  valid_name "$first" || exit 1
+  printf '%s\n' "$first"
+}
+
 transport_of() { local t; t=$(cfg transport); printf '%s\n' "${t:-tailscale}"; }
 
 [ "$#" -gt 0 ] || { usage; exit 2; }
@@ -609,10 +646,18 @@ case "$cmd" in
   disable) cmd_disable "$@" ;;
   status) cmd_status "$@" ;;
   certs) cmd_certs "$@" ;;
+  op) cmd_op ;;
   get) cmd_get "$@" ;;
   send)
     need_conf
-    if [ "$TRANSPORT" = git ]; then py send "$@"; else ts_send "$@"; fi
+    if [ "$TRANSPORT" = git ]; then
+      for a in "$@"; do
+        case "$a" in --route|--requester|--op) die 3 "$a is not carried by the git transport: use transport=tailscale" ;; esac
+      done
+      py send "$@"
+    else
+      ts_send "$@"
+    fi
     ;;
   poll|ack)
     refuse_old_config

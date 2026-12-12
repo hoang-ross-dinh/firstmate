@@ -120,8 +120,9 @@ class Base(unittest.TestCase):
         kv.update(extra)
         self.conf(self.shome, **kv)
 
-    def start_service(self, port=0, **env):
-        self.server_conf("%s:%d" % (LOOP, port))
+    def start_service(self, port=0, conf=None, **env):
+        self.conf_extra = conf or {}
+        self.server_conf("%s:%d" % (LOOP, port), **self.conf_extra)
         p = subprocess.Popen([sys.executable, BUS, "serve", "--home", self.shome], text=True,
                              stderr=subprocess.PIPE, env=self.env(**self.fmbus_env(self.shome), **env))
         self.procs.append(p)
@@ -132,7 +133,7 @@ class Base(unittest.TestCase):
         self.errlog = []
         threading.Thread(target=lambda: self.errlog.extend(p.stderr), daemon=True).start()
         # A server home reaches its own service with its server certificate.
-        self.server_conf("%s:%d" % (LOOP, self.port), url="https://%s:%d" % (LOOP, self.port))
+        self.server_conf("%s:%d" % (LOOP, self.port), url="https://%s:%d" % (LOOP, self.port), **self.conf_extra)
         return p
 
     def kill_service(self):
@@ -447,6 +448,87 @@ class BusCase(Base):
                   server_cert=cert("box")[0], client_cert=cert("alpha")[0], client_key=cert("alpha")[1], enabled="false")
         self.assertEqual(3, self.bus(home, "send", "--kind", "task", "--id", "t9").returncode)
         self.assertEqual(0, self.bus(home, "send", "--kind", "steer", "--id", "st1", "--re", "t2").returncode)
+
+    # -- two-way tasks (R3-3, R3-4, R3-5, R3-7) --
+
+    def test_a_task_sent_by_the_server_is_tracked_and_its_receipts_return(self):
+        # The box owns a task it sends: the client's ack and done come back on the
+        # box listener (GET /in) and close the task the box recorded.
+        self.start_service()
+        home = self.client_home("alpha")
+        r = self.bus(self.shome, "send", "--kind", "task", "--id", "st1", "--pair", "alpha",
+                     "--requester", "mate-y", "--body", "op: demo")
+        self.assertEqual((0, "delivered st1 alpha\n"), (r.returncode, r.stdout))
+        row = self.bus(self.shome, "open-tasks").stdout.split("\t")
+        self.assertEqual(["st1", True, "-", "-"], [row[0], row[1].isdigit(), row[2], row[3].strip()])
+        self.spawn(self.shome, "listen")
+        self.assertEqual(0, self.bus(home, "send", "--kind", "ack", "--id", "r1", "--re", "st1").returncode)
+        wait_for(lambda: self.bus(self.shome, "open-tasks").stdout.split("\t")[2:3] not in ([], ["-"]), what="ack epoch")
+        self.assertEqual(0, self.bus(home, "send", "--kind", "done", "--id", "r2", "--re", "st1", "--body", "ok").returncode)
+        wait_for(lambda: self.bus(self.shome, "open-tasks").stdout == "", what="the task finished")
+        # The requester is a local record: it appears in the note for the result, never on the wire.
+        wait_for(lambda: len(self.stub_log(self.shome)) == 2, what="two notes")
+        self.assertEqual(["fmbus ack pair=alpha id=r1 re=st1 requester=mate-y",
+                          "fmbus done pair=alpha id=r2 re=st1 requester=mate-y"],
+                         [row[2] for row in self.stub_log(self.shome)])
+        self.assertNotIn("requester", json.dumps(self.queue_lines("alpha", "out")))
+
+    def test_the_route_hint_travels_with_the_task_and_reaches_the_note(self):
+        self.start_service()
+        home = self.client_home("alpha")
+        self.assertEqual(0, self.bus(self.shome, "send", "--kind", "task", "--id", "st2", "--pair", "alpha",
+                                     "--route", "mate-x", "--body", "do it").returncode)
+        self.assertEqual("mate-x", self.queue_lines("alpha", "out")[0]["route"])
+        self.spawn(home, "listen")
+        wait_for(lambda: self.stub_log(home), what="client note")
+        self.assertEqual("fmbus task pair=alpha id=st2 re=- route=mate-x", self.stub_log(home)[0][2])
+        # A client task with a route reaches the server home the same way.
+        self.assertEqual(0, self.bus(home, "send", "--kind", "task", "--id", "ct1", "--route", "mate-z").returncode)
+        self.spawn(self.shome, "listen")
+        wait_for(lambda: self.stub_log(self.shome), what="server note")
+        self.assertEqual("fmbus task pair=alpha id=ct1 re=- route=mate-z", self.stub_log(self.shome)[0][2])
+
+    def test_a_message_without_a_route_keeps_the_old_wire_shape(self):
+        self.start_service()
+        home = self.client_home("alpha")
+        self.assertEqual(0, self.bus(home, "send", "--kind", "task", "--id", "plain").returncode)
+        self.assertEqual({"seq", "id", "kind", "re", "body"}, set(self.queue_lines("alpha", "in")[0]))
+
+    def test_route_and_requester_are_checked(self):
+        self.start_service()
+        home = self.client_home("alpha")
+        for args in (["--kind", "task", "--route", "Bad Mate"], ["--kind", "task", "--requester", "Bad Mate"],
+                     ["--kind", "status", "--route", "mate-x"], ["--kind", "ack", "--requester", "mate-y"]):
+            r = self.bus(home, "send", "--id", "bad1", *args)
+            self.assertEqual(2, r.returncode, (args, r.stderr))
+        self.assertEqual([], self.queue_lines("alpha", "in"))
+        # The service refuses a route on the wire too, so a hand-made request cannot smuggle one in.
+        msg = {"id": "w1", "kind": "status", "re": "", "body": "", "route": "mate-x"}
+        self.assertEqual(400, self.post("in", "alpha", msg)[0])
+        msg = {"id": "w2", "kind": "task", "re": "", "body": "", "route": "NOT A NAME"}
+        self.assertEqual(400, self.post("in", "alpha", msg)[0])
+
+    def test_a_server_with_one_pair_needs_no_pair_flag_and_a_disabled_server_sends_no_task(self):
+        self.start_service(conf=dict(pairs="alpha", client_certs="alpha:%s" % cert("alpha")[0]))
+        r = self.bus(self.shome, "send", "--kind", "task", "--id", "solo")
+        self.assertEqual((0, "delivered solo alpha\n"), (r.returncode, r.stdout))
+        self.conf_extra = dict(self.conf_extra, enabled="false")
+        self.server_conf("%s:%d" % (LOOP, self.port), url="https://%s:%d" % (LOOP, self.port), **self.conf_extra)
+        self.assertEqual(3, self.bus(self.shome, "send", "--kind", "task", "--id", "solo2").returncode)
+        self.assertEqual(0, self.bus(self.shome, "send", "--kind", "steer", "--id", "solo3", "--re", "solo").returncode)
+
+    def test_two_pairs_still_need_the_pair_flag(self):
+        self.start_service()
+        r = self.bus(self.shome, "send", "--kind", "task", "--id", "amb")
+        self.assertEqual(2, r.returncode, r.stderr)
+
+    def test_only_the_box_writes_the_out_queue(self):
+        # R3-7: a client reaches the box by POST /in and hears it on the stream; it never writes /out.
+        self.start_service()
+        msg = {"id": "x1", "kind": "task", "re": "", "body": ""}
+        self.assertEqual(403, self.post("out", "alpha", msg)[0])
+        self.assertEqual([], self.queue_lines("alpha", "out"))
+        self.assertEqual(200, self.post("out", "alpha", msg, who="box")[0])
 
     def test_check(self):
         self.start_service()

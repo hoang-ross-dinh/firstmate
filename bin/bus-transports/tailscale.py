@@ -12,6 +12,7 @@ certificates are ever copied between machines.
 Usage (run through bin/fm-bus.sh, which parses config/fmbus):
   tailscale.py serve
   tailscale.py send --kind <kind> [--re <id>] [--id <id>] [--pair <pair>]
+                    [--route <mate>] [--requester <mate>]
                     [--body <text> | --body-file <file|->]
   tailscale.py listen
   tailscale.py check
@@ -43,17 +44,30 @@ serve      Run the service until killed. It binds only 127.0.0.1 and prints
              GET  /in?pair=<p>   server certificate; SSE, so a server home
                                  hears client messages without polling
              GET  /health        any trusted certificate
-           A message is {"id","kind","re","body"}. A stored one answers 200
-           {"seq": n, "duplicate": bool} only after an fsync.
-send       Deliver one message. On HTTP 200 it prints "delivered <id> <pair>"
+           A message is {"id","kind","re","body"} plus an optional "route"
+           on a task. A stored one answers 200 {"seq": n, "duplicate": bool}
+           only after an fsync. An older service drops "route" silently, which
+           is safe: a route is only a hint.
+send       Deliver one message. Either role may send a task, and the sender
+           records it, so the ack, done and failed that come back close it.
+           A server with exactly one pair needs no --pair.
+           --route <mate> is a hint on a task: the receiver may route by scope.
+           --requester <mate> names the local mate that asked for the task. It
+           stays in the sender's own task record and never goes on the wire:
+           the note for each message about the task then names it, so the
+           sender can pass the result back to that mate.
+           On HTTP 200 it prints "delivered <id> <pair>"
            and exits 0. Otherwise it keeps the message in the home outbox,
            prints nothing on stdout, names the id on stderr and exits 4.
 flush      Resend every queued outbox message with its original id. Prints
            nothing. Exits 0 when the outbox is empty, 4 when a send failed.
 listen     The daemon. A client reads GET /out for its pair, a server reads
            GET /in for each of its pairs. Each message goes to the home with
-           fm-inbox.sh note --request-id <id> before the cursor is saved.
-open-tasks One line per task this client sent and that is not finished:
+           fm-inbox.sh note --request-id <id> before the cursor is saved. The
+           note starts "fmbus <kind> pair=<p> id=<id> re=<re>", then
+           " route=<mate>" when a task carries one and " requester=<mate>"
+           when the task it answers has one.
+open-tasks One line per task this home sent and that is not finished:
              <task-id>\t<sent_epoch>\t<ack_epoch or ->\t<last_status_epoch or ->
            A task is finished when its done or failed message is received.
            last_status_epoch is the newest status, question, blocked, done or
@@ -335,10 +349,10 @@ def parse_message(raw):
         return None, "body is not JSON"
     if not isinstance(obj, dict):
         return None, "body is not a JSON object"
-    return check_message(obj.get("id"), obj.get("kind"), obj.get("re"), obj.get("body"))
+    return check_message(obj.get("id"), obj.get("kind"), obj.get("re"), obj.get("body"), obj.get("route"))
 
 
-def check_message(mid, kind, re_id, body):
+def check_message(mid, kind, re_id, body, route=None):
     if not isinstance(mid, str) or not ID_RE.match(mid):
         return None, "bad id"
     if kind not in KINDS:
@@ -351,7 +365,14 @@ def check_message(mid, kind, re_id, body):
         return None, "bad or oversize body"
     if CRED_RE.search(body):
         return None, "the body looks like it holds a credential"
-    return {"id": mid, "kind": kind, "re": re_id, "body": body}, None
+    msg = {"id": mid, "kind": kind, "re": re_id, "body": body}
+    if route is not None:
+        # Only a task is routed. The field is added only when set, so a message
+        # without a route keeps the wire shape every older peer already reads.
+        if kind != "task" or not isinstance(route, str) or not NAME_RE.match(route):
+            return None, "bad route"
+        msg["route"] = route
+    return msg, None
 
 
 # --- service: HTTP ----------------------------------------------------------
@@ -559,6 +580,11 @@ def note_task_event(cfg, msg):
     write_atomic(task_path(cfg, msg["re"]), json.dumps(rec))
 
 
+def requester_of(cfg, tid):
+    rec = read_json(task_path(cfg, tid)) if tid else None
+    return (rec or {}).get("requester")
+
+
 def cmd_open_tasks(cfg, args):
     tasks = []
     tdir = os.path.join(cfg.state, "tasks")
@@ -620,22 +646,30 @@ def cmd_send(cfg, args):
             return 2
     else:
         pair, route = args.pair, "out"
+        if not pair and len(cfg.pairs) == 1:
+            pair = cfg.pairs[0]  # the one-pair fleet needs no flag
         if pair not in cfg.pairs:
             print("tailscale: a server send needs --pair <one of its pairs>", file=sys.stderr)
             return 2
     mid = args.id or "%d-%s" % (time.time(), secrets.token_hex(4))
-    msg, why = check_message(mid, args.kind, args.re, body)
+    msg, why = check_message(mid, args.kind, args.re, body, args.route)
     if msg is None:
         print("tailscale: refused: %s" % why, file=sys.stderr)
         return 2
-    if msg["kind"] == "task" and role == "client":
+    if args.requester is not None and (msg["kind"] != "task" or not NAME_RE.match(args.requester)):
+        print("tailscale: refused: --requester names a mate and only a task takes it", file=sys.stderr)
+        return 2
+    if msg["kind"] == "task":
         # Disabling a home stops new tasks but must keep the listener and the
         # other kinds working until the open tasks end.
         if not cfg.enabled:
             raise ConfigError("this home is disabled: it sends no new task")
+        # Either main may send a task and the sender owns it, so both roles keep
+        # the record that the returning ack, done and failed close.
         if not os.path.exists(task_path(cfg, mid)):
             write_atomic(task_path(cfg, mid), json.dumps(
-                {"sent": int(time.time()), "ack": None, "status": None, "finished": False}))
+                {"sent": int(time.time()), "ack": None, "status": None, "finished": False,
+                 "requester": args.requester}))
     # Queue first: a crash between here and the 200 leaves the message for flush.
     write_atomic(outbox_path(cfg, mid), json.dumps({"route": route, "pair": pair, "msg": msg}))
     if post(cfg, route, pair, msg) == 200:
@@ -694,7 +728,13 @@ def inbox_script():
 
 
 def deliver(cfg, pair, msg):
-    text = "fmbus %s pair=%s id=%s re=%s\n%s" % (msg["kind"], pair, msg["id"], msg["re"] or "-", msg["body"])
+    head = "fmbus %s pair=%s id=%s re=%s" % (msg["kind"], pair, msg["id"], msg["re"] or "-")
+    if msg.get("route"):
+        head += " route=" + msg["route"]
+    requester = requester_of(cfg, msg["re"])
+    if requester:
+        head += " requester=" + requester
+    text = "%s\n%s" % (head, msg["body"])
     env = dict(os.environ, FM_HOME=cfg.home)
     done = subprocess.run([inbox_script(), "note", "--request-id", msg["id"], "-"],
                           input=text.encode(), env=env, timeout=60, capture_output=True)
@@ -719,7 +759,7 @@ def handle_event(cfg, direction, pair, event_id, data, cursor):
     try:
         msg = json.loads(data)
         seq = int(event_id if event_id is not None else msg["seq"])
-        checked, why = check_message(msg.get("id"), msg.get("kind"), msg.get("re"), msg.get("body"))
+        checked, why = check_message(msg.get("id"), msg.get("kind"), msg.get("re"), msg.get("body"), msg.get("route"))
     except (ValueError, KeyError, TypeError, AttributeError):
         checked, why, seq = None, "unreadable event", None
     if seq is None or seq <= cursor:
@@ -728,8 +768,8 @@ def handle_event(cfg, direction, pair, event_id, data, cursor):
         # Order matters: the cursor must never pass a message the home has not
         # saved, so a crash here replays the message and the note dedupes by id.
         deliver(cfg, pair, checked)
-        if direction == "out":
-            note_task_event(cfg, checked)
+        # Both mains send tasks, so the receipts for one arrive in either direction.
+        note_task_event(cfg, checked)
     else:
         log("skipped event %d: %s" % (seq, why))
     write_atomic(cursor_path(cfg, direction, pair), str(seq))
@@ -814,6 +854,8 @@ def build_parser():
     p.add_argument("--re", default="")
     p.add_argument("--id")
     p.add_argument("--pair")
+    p.add_argument("--route")
+    p.add_argument("--requester")
     p.add_argument("--body")
     p.add_argument("--body-file")
     add("flush", cmd_flush)
