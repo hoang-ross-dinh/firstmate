@@ -21,6 +21,29 @@ fm_sup_stat_mtime() {
   fi
 }
 
+# fm_sup_bus_enabled <state-dir>
+# Exit 0 when the home's config/fmbus enables the remote message bus.
+# The config dir comes from FM_CONFIG_OVERRIDE, else from the state dir's parent,
+# never from FM_HOME: callers and tests that pass a scratch state dir must not
+# be switched by the real home's bus file. The file is read as data, never
+# sourced, and follows bin/fm-bus.sh: the last enabled= line wins, a missing key
+# means enabled, and false, 0 or an unusable value is not an enabled bus.
+fm_sup_bus_enabled() {
+  local conf line v="" key val
+  conf="${FM_CONFIG_OVERRIDE:-$(dirname "$1")/config}/fmbus"
+  [ -f "$conf" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *=*) ;; *) continue ;; esac
+    key=${line%%=*}
+    key=${key//[[:space:]]/}
+    [ "$key" = enabled ] || continue
+    val=${line#*=}
+    val=${val#"${val%%[![:space:]]*}"}
+    v=${val%"${val##*[![:space:]]}"}
+  done < "$conf"
+  case "${v:-true}" in true|1) return 0 ;; *) return 1 ;; esac
+}
+
 # fm_supervision_status <state-dir> [grace-seconds]
 # Populates, for the state dir at $1:
 #   FM_SUP_IN_FLIGHT      count of state/*.meta (in-flight tasks)
@@ -35,10 +58,14 @@ fm_sup_stat_mtime() {
 #                         sweep's call at execution time, and a home whose check
 #                         no longer validates needs the watcher precisely so the
 #                         sweep can report the rejection instead of going quiet.
+#   FM_SUP_BUS            true/false - config/fmbus of the home that owns the state
+#                         dir enables the remote message bus. A box reply is an
+#                         external event no task or check represents, so an idle
+#                         home must still keep the watcher armed to wake on it.
 #   FM_SUP_NEEDED         true/false - in-flight work, an X-mode relay poll, a
 #                         registered event source (a source is a wait on an
 #                         external process, not a task, so it has no metadata),
-#                         or a registered custom check
+#                         a registered custom check, or an enabled bus
 #   FM_SUP_WATCHER_FRESH  true/false - a watcher beacon within the grace window
 #   FM_SUP_BEACON_DESC    human-readable beacon age, for banners ("never" if absent)
 #   FM_SUP_QUEUE_PENDING  true/false - state/.wake-queue has unread records
@@ -48,6 +75,7 @@ fm_supervision_status() {
   local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} meta source check id beat m age
   FM_SUP_IN_FLIGHT=0
   FM_SUP_NEEDED=false
+  FM_SUP_BUS=false
   FM_SUP_WATCHER_FRESH=false
   FM_SUP_BEACON_DESC=never
   FM_SUP_QUEUE_PENDING=false
@@ -72,10 +100,12 @@ fm_supervision_status() {
     [ -e "$state/$id.check-trust" ] || continue
     FM_SUP_CHECKS=$((FM_SUP_CHECKS + 1))
   done
+  fm_sup_bus_enabled "$state" && FM_SUP_BUS=true
   if [ "$FM_SUP_IN_FLIGHT" -gt 0 ] \
     || [ -f "$state/x-watch.check.sh" ] \
     || [ "$FM_SUP_SOURCES" -gt 0 ] \
-    || [ "$FM_SUP_CHECKS" -gt 0 ]; then
+    || [ "$FM_SUP_CHECKS" -gt 0 ] \
+    || [ "$FM_SUP_BUS" = true ]; then
     FM_SUP_NEEDED=true
   fi
 
