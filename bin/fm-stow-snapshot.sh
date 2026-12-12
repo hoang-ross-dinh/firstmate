@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+# fm-stow-snapshot.sh - box-side snapshot step of /stow-cluster.
+#
+# Usage:
+#   fm-stow-snapshot.sh check    verify the staged snapshot holds no forbidden path; exit 1 names the path class
+#   fm-stow-snapshot.sh push     stage, check, commit, push; print only the commit SHA on stdout
+#   fm-stow-snapshot.sh -h | --help
+#
+# Run it only from /stow-cluster, after the box main finished its own /stow.
+# docs/stow-cluster-snapshot.md owns the runbook and the config contract.
+#
+# Config, both parsed as data and never sourced, under ${FM_HOME:-<repo root>}/config:
+#   stow-snapshot-homes    one absolute home path per line; `#` starts a comment
+#   stow-snapshot-remote   the backup repository URL on one line
+# `push` exits 2 before it touches anything when either file is missing or empty.
+# The URL is read at run time and is never printed or written to the repo.
+#
+# What is staged: each home's data/ (its backlog files live there) and config/.
+# Forbidden path classes never enter the snapshot:
+#   key-file              a name ending in .key
+#   token-file            a name containing "token"
+#   beads-folder          any .beads directory
+#   beads-credential-key  a name containing both "beads" and "credential"
+# Nested .git directories and symlinks are skipped too. A skipped path is listed
+# on stderr. stdout of `push` carries the SHA and nothing else.
+#
+# Exit status: 0 ok; 1 a forbidden path is staged, or the remote refused;
+# 2 invalid use or missing config.
+set -u
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+FM_HOME=${FM_HOME:-$ROOT}
+HOMES_CONF=$FM_HOME/config/stow-snapshot-homes
+REMOTE_CONF=$FM_HOME/config/stow-snapshot-remote
+# Lives under state/ (gitignored): the remote URL lands in this repo's own
+# .git/config, so it must never sit in a tracked tree.
+STAGE=$FM_HOME/state/stow-snapshot
+BRANCH=main
+
+# A caller inside a git hook exports these, and they would aim every git call
+# below at the caller's repository instead of the stage.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+# An unattended run must fail on a credential prompt, not hang on it.
+export GIT_TERMINAL_PROMPT=0
+
+usage() {
+  sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'
+}
+
+die() {  # <code> <message...>
+  local code=$1
+  shift
+  printf 'fm-stow-snapshot: %s\n' "$*" >&2
+  exit "$code"
+}
+
+# git echoes the remote URL on a failed push, and a URL may carry a credential.
+mask() {
+  sed 's#://[^/@ ]*@#://***@#g'
+}
+
+# Sets CLASS to the forbidden class of a path, or to "" when the path is allowed.
+# One predicate serves both the copy filter and the check, so they cannot drift.
+# Patterns are spelled case-insensitively by hand because the stock macOS bash 3.2
+# has no ${var,,}, and a fork per file would be slow on a large data/ tree.
+classify() {  # <path>
+  local base=${1##*/}
+  CLASS=
+  case "/$1/" in */.beads/*) CLASS=beads-folder; return ;; esac
+  case $base in
+    *[Bb][Ee][Aa][Dd][Ss]*[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll]*) CLASS=beads-credential-key ;;
+    *[Tt][Oo][Kk][Ee][Nn]*) CLASS=token-file ;;
+    *.[Kk][Ee][Yy]) CLASS=key-file ;;
+  esac
+}
+
+# True when a path must not be copied into the stage. A nested .git would make git
+# stage a bare gitlink instead of the files, so it is skipped for correctness.
+skip_copy() {  # <path relative to its home>
+  classify "$1"
+  [ -n "$CLASS" ] && return 0
+  case "/$1/" in */.git/*) CLASS=nested-git; return 0 ;; esac
+  return 1
+}
+
+conf_lines() {  # <file>: the non-comment, non-blank lines, trimmed
+  sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$1" 2>/dev/null | grep -v -e '^#' -e '^$'
+}
+
+# Sets HOMES (array) and REMOTE, or exits 2. Runs before any side effect so a
+# refused run leaves no stage behind.
+load_config() {
+  local h names="" n
+  [ -n "$(conf_lines "$HOMES_CONF")" ] ||
+    die 2 "config/stow-snapshot-homes is missing or empty: list one absolute home path per line"
+  REMOTE=$(conf_lines "$REMOTE_CONF" | head -1)
+  [ -n "$REMOTE" ] ||
+    die 2 "config/stow-snapshot-remote is missing or empty: put the backup repository URL on one line"
+  HOMES=()
+  while IFS= read -r h; do
+    case $h in /*) ;; *) die 2 "config/stow-snapshot-homes: '$h' is not an absolute path" ;; esac
+    [ -d "$h" ] || die 2 "config/stow-snapshot-homes: '$h' is not a directory"
+    n=${h##*/}
+    # The stage keeps each home under its base name, so two homes with one base
+    # name would overwrite each other.
+    case " $names " in *" $n "*) die 2 "config/stow-snapshot-homes: two homes share the name '$n'" ;; esac
+    names="$names $n"
+    HOMES+=("$h")
+  done < <(conf_lines "$HOMES_CONF")
+}
+
+init_stage() {
+  local rc=0 out
+  mkdir -p "$STAGE"
+  if [ ! -d "$STAGE/.git" ]; then
+    git -C "$STAGE" init -q || die 1 "cannot create the snapshot repository"
+    # `init -b` needs git 2.28; this works on older git as well.
+    git -C "$STAGE" symbolic-ref HEAD "refs/heads/$BRANCH"
+  fi
+  git -C "$STAGE" remote remove origin >/dev/null 2>&1
+  git -C "$STAGE" remote add origin "$REMOTE" || die 1 "cannot set the backup remote"
+  # A new box has no stage yet. Without this a first push would diverge from the
+  # history that an earlier box already pushed, and the remote would refuse it.
+  if ! git -C "$STAGE" rev-parse -q --verify HEAD >/dev/null; then
+    out=$(git -C "$STAGE" ls-remote --exit-code --heads origin "$BRANCH" 2>&1) || rc=$?
+    case $rc in
+      0) if ! { git -C "$STAGE" fetch -q origin "$BRANCH" && git -C "$STAGE" reset -q FETCH_HEAD; }; then
+           die 1 "cannot fetch the backup remote"
+         fi ;;
+      2) ;;  # an empty remote: the first snapshot becomes its first commit
+      *) die 1 "cannot reach the backup remote: $(printf '%s' "$out" | mask)" ;;
+    esac
+  fi
+}
+
+# Rebuilds homes/ from scratch so a file deleted in a home disappears from the
+# next snapshot instead of lingering in the backup.
+sync_stage() {
+  local home name src f rel dest skipped=0
+  rm -rf "$STAGE/homes"
+  mkdir -p "$STAGE/homes"
+  for home in "${HOMES[@]}"; do
+    name=${home##*/}
+    for src in data config; do
+      [ -d "$home/$src" ] || continue
+      dest=$STAGE/homes/$name
+      # find prunes .beads and .git: a beads store can hold thousands of files
+      # and none of them may be read, let alone copied.
+      while IFS= read -r -d '' f; do
+        rel=${f#"$home"/}
+        # A directory reaches here only when find pruned it, so it is .beads or .git.
+        if [ -d "$f" ]; then
+          CLASS=beads-folder
+          [ "${f##*/}" != .git ] || CLASS=nested-git
+        else
+          skip_copy "$rel" || CLASS=copy
+        fi
+        if [ "$CLASS" != copy ]; then
+          printf 'fm-stow-snapshot: skipped [%s] %s/%s\n' "$CLASS" "$name" "$rel" >&2
+          skipped=$((skipped + 1))
+          continue
+        fi
+        mkdir -p "$dest/${rel%/*}"
+        cp -p "$f" "$dest/$rel"
+      done < <(find "$home/$src" \( -name .beads -o -name .git \) -prune -print0 -o -type f -print0)
+    done
+  done
+  git -C "$STAGE" add -A
+  [ "$skipped" -eq 0 ] || printf 'fm-stow-snapshot: %s path(s) skipped\n' "$skipped" >&2
+}
+
+cmd_check() {
+  local bad=0 p
+  if [ ! -d "$STAGE/.git" ]; then
+    printf 'fm-stow-snapshot: nothing staged\n' >&2
+    return 0
+  fi
+  while IFS= read -r -d '' p; do
+    classify "$p"
+    [ -n "$CLASS" ] || continue
+    printf 'fm-stow-snapshot: refused: %s staged at %s\n' "$CLASS" "$p" >&2
+    bad=1
+  done < <(git -C "$STAGE" ls-files -z --cached)
+  [ "$bad" -eq 0 ]
+}
+
+cmd_push() {
+  local out sha
+  load_config
+  init_stage
+  sync_stage
+  # The copy filter already dropped these paths. This second look reads the index
+  # itself, so a future filter bug still cannot reach the commit.
+  cmd_check || die 1 "push refused: a forbidden path is staged, nothing was committed or pushed"
+  # One commit per run, even with no change: each /stow-cluster then owns a SHA
+  # that the laptop can look for after its pull.
+  git -C "$STAGE" -c user.name=firstmate-snapshot -c user.email=snapshot@example.invalid \
+    -c commit.gpgsign=false commit -q --allow-empty \
+    -m "stow-cluster snapshot $(date -u +%Y-%m-%dT%H:%M:%SZ)" >/dev/null ||
+    die 1 "cannot commit the snapshot"
+  sha=$(git -C "$STAGE" rev-parse HEAD)
+  out=$(git -C "$STAGE" push -q origin "HEAD:refs/heads/$BRANCH" 2>&1) ||
+    die 1 "push failed: $(printf '%s' "$out" | mask)"
+  printf '%s\n' "$sha"
+}
+
+main() {
+  case "${1:-}" in
+    check) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; cmd_check; exit $? ;;
+    push) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; cmd_push; exit $? ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+}
+
+# Sourcing the file defines the functions only: tests replace skip_copy to prove
+# that the check, not the copy filter, gates the commit.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi
