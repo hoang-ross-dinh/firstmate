@@ -1440,6 +1440,26 @@
     {
       "path": "openspec/specs/stow-cluster-skill/spec.md",
       "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/stow-cluster-snapshot.md",
+      "audience": "operator-current"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-stow-cluster-snapshot/proposal.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-stow-cluster-snapshot/specs/stow-cluster-snapshot/spec.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-12-stow-cluster-snapshot/tasks.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "openspec/specs/stow-cluster-snapshot/spec.md",
+      "audience": "maintainer-architecture"
     }
   ]
 }
