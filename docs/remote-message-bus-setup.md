@@ -134,12 +134,15 @@ Check that you copied the right file.
 ### 3.3 Enable the server (box side)
 
 1. Run `enable` with the certificates and the pair.
+   The `--client-cert` and `--client-key` options name the box client certificate.
 
    ```bash
    FM_HOME=/srv/example/home bin/fm-bus.sh enable --role server --pairs alpha \
      --server-cert /srv/example/home/data/fmbus/certs/server.crt \
      --server-key /srv/example/home/data/fmbus/certs/server.key \
-     --client-certs alpha:/srv/example/home/data/fmbus/certs/alpha-client.crt
+     --client-certs alpha:/srv/example/home/data/fmbus/certs/alpha-client.crt \
+     --client-cert /srv/example/home/data/fmbus/certs/client.crt \
+     --client-key /srv/example/home/data/fmbus/certs/client.key
    ```
 
    Expected output:
@@ -148,21 +151,12 @@ Check that you copied the right file.
    enabled role=server transport=tailscale
    ```
 
-2. Add the box client certificate by hand.
-   The command has no flag for it.
-   Append two lines to `config/fmbus` of the server home.
+Run `enable` again later with the same options, or with none of the client options.
+It keeps the `client_cert` and `client_key` lines unless you pass new ones.
 
-   ```bash
-   printf 'client_cert=%s\nclient_key=%s\n' \
-     /srv/example/home/data/fmbus/certs/client.crt \
-     /srv/example/home/data/fmbus/certs/client.key >> /srv/example/home/config/fmbus
-   ```
-
-   The last assignment of a key wins.
-
-Gap note: without step 2, the box listener cannot read client messages.
+The box listener needs the client certificate.
 The server certificate that `fm-bus.sh certs` makes allows server use only.
-The box uses it as a client certificate when `client_cert` is unset, and TLS then fails with `SSLV3_ALERT_UNSUPPORTED_CERTIFICATE` in the listener log.
+If `client_cert` is unset, the box presents the server certificate as a client certificate, and TLS fails with `SSLV3_ALERT_UNSUPPORTED_CERTIFICATE` in the listener log.
 The service never listens on any address except `127.0.0.1`.
 `--listen` takes only `127.0.0.1:<port>`, and the default is `127.0.0.1:8443`.
 Any other address fails with `fm-bus: listen must be 127.0.0.1:<port>: the service never binds another address` and exit 3.
@@ -233,7 +227,6 @@ Pass `--home` so that `fm-bus.sh status` finds the process of this home.
      case "$k" in ''|'#'*) continue ;; esac
      export "FMBUS_$(printf %s "$k" | tr a-z A-Z)=$v"
    done < "$FM_HOME/config/fmbus"
-   export FM_BUS_INBOX=/srv/example/firstmate/bin/fm-inbox.sh
    nohup python3 /srv/example/firstmate/bin/bus-transports/tailscale.py serve --home "$FM_HOME" \
      >> /srv/example/home/state/fmbus-serve.log 2>&1 &
    ```
@@ -255,14 +248,12 @@ Pass `--home` so that `fm-bus.sh status` finds the process of this home.
      case "$k" in ''|'#'*) continue ;; esac
      export "FMBUS_$(printf %s "$k" | tr a-z A-Z)=$v"
    done < "$FM_HOME/config/fmbus"
-   export FM_BUS_INBOX=/Users/example/firstmate/bin/fm-inbox.sh
    nohup python3 /Users/example/firstmate/bin/bus-transports/tailscale.py listen --home "$FM_HOME" \
      >> /Users/example/home/state/fmbus-listen.log 2>&1 &
    ```
 
-Why `FM_BUS_INBOX` is required: the listener looks for `fm-inbox.sh` next to the transport script, in `bin/bus-transports/`.
-The file is in `bin/`.
-Without the variable the stream breaks with `No such file or directory`.
+The listener calls `bin/fm-inbox.sh` of the same checkout as the transport script.
+To use another inbox tool, export `FM_BUS_INBOX` with its path before you start the listener.
 
 ### 3.7 Keep the server running
 
@@ -492,9 +483,9 @@ Exit codes: 0 success, 1 `get` found no value, 2 usage or config error, 3 refuse
 | `fm-gitbus: not delivered: message <id> is queued on <branch>; retry with: ...`, exit 4 | The push failed. | Run `send` again with the same `--id`, or run `poll`. |
 | `fm-gitbus: fetch of <remote> failed`, exit 4 | `poll` cannot reach the remote. | Check the network and the git login. |
 | `fm-gitbus: no message <id> on the branches this home reads`, exit 2 | `ack` of an unknown id. | Run `poll` and use an id it printed. |
-| Listener log: `stream ... broke: [SSL: SSLV3_ALERT_UNSUPPORTED_CERTIFICATE] ...` | The box uses its server certificate as a client certificate. | Add `client_cert` and `client_key` (section 3.3). |
+| Listener log: `stream ... broke: [SSL: SSLV3_ALERT_UNSUPPORTED_CERTIFICATE] ...` | The box uses its server certificate as a client certificate, because `client_cert` is unset. | Run `enable` again with `--client-cert` and `--client-key` (section 3.3). |
 | Listener log: `stream ... broke: [SSL: TLSV1_ALERT_UNKNOWN_CA] ...` | The service does not trust the certificate that the listener presents. | Check `--client-certs` and `server_cert`, then restart the service. |
-| Listener log: `stream ... broke: [Errno 2] No such file or directory: '.../bin/bus-transports/fm-inbox.sh'` | `FM_BUS_INBOX` is not set. | Export it (section 3.6). |
+| Listener log: `stream ... broke: [Errno 2] No such file or directory: '...fm-inbox.sh'` | `FM_BUS_INBOX` names a file that does not exist. | Fix the path or unset the variable (section 3.6). |
 | `tailscale: config error: no FMBUS_* settings: run this through bin/fm-bus.sh`, exit 3 | The transport script ran with no `FMBUS_*` variables. | Export the keys first (section 3.6). |
 | `tailscale: config error: FMBUS_<KEY> is not set`, exit 3 | A needed key is missing in `config/fmbus`. | Run `enable` again. |
 | Service log: `connection from <ip> refused: ...` | A client with an unknown certificate called the service. | Check the exchanged `.crt` files. |
