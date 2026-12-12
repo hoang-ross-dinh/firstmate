@@ -5,12 +5,30 @@ This runbook covers a box that runs the primary firstmate and is restarted. Afte
 | Process | What it is | Default check |
 |---|---|---|
 | `session` | the firstmate session, in tmux | tmux session `firstmate` exists |
-| `bus` | `fm-bus.sh serve`, on `127.0.0.1:8443` | tmux session `fm-box-bus` exists |
-| `listener` | `fm-bus.sh listen` | tmux session `fm-box-listener` exists |
+| `bus` | `fm-bus.sh serve`, on `127.0.0.1:8443` | systemd unit `fm-bus@serve` is active, or tmux session `fm-box-bus` exists |
+| `listener` | `fm-bus.sh listen` | systemd unit `fm-bus@listen` is active, or tmux session `fm-box-listener` exists |
 | `board` | the Recap board, on `127.0.0.1:3000` | the port accepts a connection |
 | `forwards` | tailnet ports 443 (bus) and 3000 (board) | `tailscale serve status` lists both targets |
 
 `bin/fm-box-recover.sh` checks and starts these. It starts only what is down, so running it twice is safe.
+
+## The bus under systemd
+
+A box can run the bus and the listener as systemd system units instead of tmux sessions, as [the setup guide](remote-message-bus-setup.md) describes.
+The units are instances of one template: `fm-bus@serve.service` runs `fm-bus.sh run serve` and `fm-bus@listen.service` runs `fm-bus.sh run listen`.
+
+The script asks `systemctl is-active` for each unit and never changes one:
+
+| Unit state | `bus` and `listener` | What `start` does |
+|---|---|---|
+| `active` | up | nothing |
+| `activating` | up | nothing |
+| `inactive`, `failed`, `deactivating`, or no such unit | down, unless the tmux session exists | starts the tmux service |
+
+`activating` counts as running on purpose. With `Restart=always`, systemd spends the delay between two attempts in that state, and a start in that window would run a second service on the same port.
+The default start command also asks the unit again just before it starts the tmux service, so a unit that becomes active between the check and the start is never doubled.
+
+Only system units are checked by default. For a user unit, or other unit names, add your own `bus.check` and `bus.start` lines, which replace the defaults. A box that has no `systemctl` falls back to the tmux sessions.
 
 ## Commands
 
