@@ -21,7 +21,8 @@
 #   data/<dir>/...   in every other folder of data/ (task folders), only *.md, *.json,
 #                    *.py, *.sh, *.yaml, *.yml, *.java, *.bak and req.txt, never under a
 #                    package-install directory (site-packages, dist-packages,
-#                    node_modules, .venv, venv, __pycache__, *.dist-info, *.egg-info)
+#                    node_modules, .venv, venv, __pycache__, *.dist-info, *.egg-info),
+#                    nor under any folder that holds a *.dist-info or *.egg-info entry
 #   config/          whole
 #   state/           only branch-outcomes.jsonl and terminal-outcomes/ (finished-work history)
 # A file over 1 MB is skipped and listed, except files directly in data/, in
@@ -75,11 +76,15 @@ MAX_BYTES=1048576
 # Task folders are the data/ subfolders other than fmbus/: they hold work files
 # (logs, builds, installed packages), so only notes, reports and small scripts are kept.
 in_allowlist() {  # <path relative to its home>
+  local r
   case $1 in
     config/*|data/fmbus/*|state/branch-outcomes.jsonl|state/terminal-outcomes/*) return 0 ;;
     data/*/*)
       # Installed packages are mostly small .py files, so the extension rule alone
       # would bring them back. Their directory names are the reliable signal.
+      for r in ${PKG_ROOTS[@]+"${PKG_ROOTS[@]}"}; do
+        case $1 in "$r"/*) return 1 ;; esac
+      done
       case "/$1/" in
         */site-packages/*|*/dist-packages/*|*/node_modules/*|*/.venv/*|*/venv/*|*/__pycache__/*) return 1 ;;
         */*.dist-info/*|*/*.egg-info/*) return 1 ;;
@@ -91,6 +96,21 @@ in_allowlist() {  # <path relative to its home>
     data/*) return 0 ;;
   esac
   return 1
+}
+
+# Sets PKG_ROOTS to the directories of a home that hold a *.dist-info or *.egg-info
+# entry. That entry marks a pip target folder, whatever its name (a --target
+# folder is not always called site-packages), so the whole tree is a package install.
+find_package_roots() {  # <home>
+  local d
+  PKG_ROOTS=()
+  while IFS= read -r -d '' d; do
+    d=${d%/*}
+    d=${d#"$1"/}
+    # A task folder itself is never a package install: its reports must survive
+    # a stray egg-info at its top level. Only folders inside it count.
+    case $d in data/*/*) PKG_ROOTS+=("$d") ;; esac
+  done < <(find "$1/data" \( -name .git -o -name .beads \) -prune -o -type d \( -name '*.dist-info' -o -name '*.egg-info' \) -print0 2>/dev/null)
 }
 
 # True when the 1 MB cap does not apply: memory, backlog, bus state and the
@@ -176,6 +196,7 @@ sync_stage() {
   mkdir -p "$STAGE/homes"
   for home in "${HOMES[@]}"; do
     name=${home##*/}
+    find_package_roots "$home"
     # state/ is listed path by path: only the finished-work history is context.
     for src in data config state/branch-outcomes.jsonl state/terminal-outcomes; do
       [ -e "$home/$src" ] || continue

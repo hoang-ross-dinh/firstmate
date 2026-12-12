@@ -212,6 +212,29 @@ test_the_allowlist_keeps_harness_context_and_leaves_out_task_work_files() {
   pass "the allowlist keeps harness context and leaves out task work files"
 }
 
+test_a_pip_target_folder_with_any_name_is_left_out_and_its_neighbours_are_kept() {
+  local files t
+  new_fleet pip-target
+  t="$HOME_A/data/docker-tests"
+  mkdir -p "$t/devdeps/site/pkg" "$t/devdeps/site/pkg-1.0.dist-info"
+  printf 'p\n' > "$t/devdeps/site/pkg/mod.py"
+  printf '{}\n' > "$t/devdeps/site/pkg/data.json"
+  printf 'p\n' > "$t/devdeps/site/pkg/README.md"
+  printf 'p\n' > "$t/devdeps/site/top.py"
+  printf 'm\n' > "$t/devdeps/site/pkg-1.0.dist-info/METADATA.md"
+  printf 'r\n' > "$t/devdeps/req.txt"
+  printf 'o\n' > "$t/override.yml"
+  printf 'r\n' > "$t/report.md"
+  snap push
+  expect_code 0 "$RC" "the push must succeed (stderr: $ERR)"
+  files=$(remote_files)
+  assert_not_contains "$files" "devdeps/site/" "a pip target folder is left out whole, whatever its name"
+  assert_contains "$files" "homes/alpha/data/docker-tests/devdeps/req.txt" "a file beside the target folder is staged"
+  assert_contains "$files" "homes/alpha/data/docker-tests/override.yml" "a file above the target folder is staged"
+  assert_contains "$files" "homes/alpha/data/docker-tests/report.md" "a report is staged"
+  pass "a pip target folder with any name is left out and its neighbours are kept"
+}
+
 test_the_one_megabyte_cap_skips_task_and_config_files_but_not_data_or_bus_files() {
   local files big=1048577
   new_fleet size-cap
@@ -388,6 +411,7 @@ fm_test_run \
   test_push_refuses_a_bad_home_entry \
   test_push_stages_data_and_config_prints_only_the_sha_and_skips_forbidden_paths \
   test_the_allowlist_keeps_harness_context_and_leaves_out_task_work_files \
+  test_a_pip_target_folder_with_any_name_is_left_out_and_its_neighbours_are_kept \
   test_the_one_megabyte_cap_skips_task_and_config_files_but_not_data_or_bus_files \
   test_the_pull_accepts_what_the_snapshot_produces \
   test_a_second_push_adds_a_commit_and_drops_deleted_files \

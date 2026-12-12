@@ -21,7 +21,9 @@ For each home in the list, the snapshot holds:
 It holds no `projects/` and no other part of `state/`.
 A task-folder `.log`, `.class`, `.jar`, `.crt` or other `.txt` file is left out.
 Any path under a package-install directory in a task folder is left out too: `site-packages`, `dist-packages`, `node_modules`, `.venv`, `venv`, `__pycache__`, `*.dist-info` and `*.egg-info`.
-Installed packages are mostly small `.py` files, so the folder rule is what keeps them out.
+A folder that holds a `*.dist-info` or `*.egg-info` entry is a pip target folder whatever its name, and its whole tree is left out.
+A task folder itself is never treated this way, so its reports stay.
+Installed packages are mostly small `.py` files, so these folder rules are what keep them out.
 The script counts the left-out files on stderr and does not list them.
 A file over 1 MB is skipped and listed on stderr, except a file directly in `data/`, a file in `data/fmbus/` and the two `state/` history paths.
 A backlog that lives in a beads store is not in the snapshot, because the box keeps its own beads store.
