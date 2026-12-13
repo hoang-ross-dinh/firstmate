@@ -99,3 +99,23 @@ These parts conflict with the captain's rules:
 
 Kept from upstream: `bd ready` to find unblocked work, `--claim` to start a bead, `--deps discovered-from:<id>` for work found during a task, and non-interactive shell flags (`cp -f`, `rm -f`) so that an agent never hangs on a prompt.
 Never use `bd init --stealth` or `bd setup`: the first edits the global git config, and the second edits a project's agent instructions.
+
+## 8. Work with phases
+
+Use phases when one piece of work has several stages, each with its own tasks.
+One epic holds the whole work item, one child epic holds each phase, and each task is a child of its phase.
+
+1. Create the epic: `bd create --title "Example feature" --type epic --json`.
+2. Create each phase under it: `bd create --title "Phase 1 - Foundation" --type epic --parent <epic> --json`.
+3. Create each task under its phase: `bd create --title "<task title>" --parent <phase> --json`.
+   Move an existing task with `bd update <task> --parent <phase>`.
+   An empty string removes the parent.
+
+- Ids are hierarchical: a phase is `<epic>.<n>`, and a task under a phase is `<epic>.<n>.<m>`.
+- Order between tasks is a dependency, not a parent link: `bd dep add <later> --blocked-by <earlier>`, or `--deps <earlier>` at create time.
+  The parent only groups.
+- `bd children <epic>` lists the phases, and `bd children <phase>` lists the tasks of one phase.
+  Both include closed beads.
+- `bd ready` still returns only unblocked work, whatever the nesting.
+- The firstmate backlog holds one tracker item that points at the epic id.
+  Phases and tasks live only in beads.
