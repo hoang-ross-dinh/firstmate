@@ -557,8 +557,8 @@ class ClientCase(Base):
         r = self.mate_op("--op", "retire", "--mate", "web")
         self.assertEqual(254, r.returncode)
         self.assertIn(b"bosun refused: op disabled: retire; enable it in the bosun config", r.stderr)
-        r = self.mate_op("--op", "state", "--mate", "web")
-        r2 = self.mate_op("--op", "state", "--mate", "web")
+        for _ in range(2):
+            self.assertEqual(7, self.mate_op("--op", "state", "--mate", "web").returncode)
         self.assertEqual(2, len([x for x in self.runs() if x.get("argv", [""])[1:2] == ["state"]]))
         self.stop()
         r = self.mate_op("--op", "state", "--mate", "web")
