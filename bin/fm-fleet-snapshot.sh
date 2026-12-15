@@ -1476,7 +1476,7 @@ collect_one() {  # <manifest-row>
   fetch="$out_dir/$slot.fetch"
   status="$out_dir/$slot.status"
   if bounded_collect "$fetch" "$out_dir/$slot.fetch.err" \
-      "$script_dir/fm-on.sh" "$id" fm-remote-file.sh get state/home-summary.json "$max_bytes" \
+      "$script_dir/fm-mate.sh" fetch-file "$id" state/home-summary.json "$max_bytes" \
       && valid_summary "$fetch" "$home"; then
     printf 'fresh\n' > "$status"
     return
