@@ -21,7 +21,7 @@
 # INBOX - the default for text to a task recorded in this home, local and
 # remote alike. The message is appended as a durable sequenced record under
 # the task's steering inbox (newlines are legal) - state/<id>.inbox/ for a
-# local task, or the remote home's host-local inbox reached through fm-on.sh
+# local task, or the remote home's host-local inbox reached through fm-mate.sh
 # for a remote secondmate - and the endpoint receives only one short constant
 # self-describing doorbell, best-effort. Pane backends type its line plus Enter;
 # T3 Code starts one native turn. The durable record IS
@@ -122,7 +122,7 @@
 # without creating a reply expectation; its delivery id makes uncertain retries
 # idempotent while allowing a later identical instruction to be distinct.
 #
-# Remote secondmate delivery: the send crosses fm-on.sh to a host-local leg
+# Remote secondmate delivery: the send crosses fm-mate.sh (steer verb) to a host-local leg
 # (bin/fm-remote-secondmate-control.sh cmd_send_stdin) that writes the message as a
 # durable record into the remote home's steering inbox and rings the remote
 # doorbell, best-effort. The message body travels on the leg's stdin, never as
@@ -1065,8 +1065,8 @@ else
     fi
     remote_rc=0
     remote_completion_unknown=0
-    REMOTE_SEND_ARGS=("$TARGET_REMOTE_ID")
-    [ -z "$FIRE_AND_FORGET_ID" ] || REMOTE_SEND_ARGS+=(fire-and-forget)
+    # Only the steer verb's own argument: fm-mate.sh adds the mate id itself.
+    REMOTE_SEND_FF=${FIRE_AND_FORGET_ID:+fire-and-forget}
     # Each transport attempt is bounded by FM_SEND_REMOTE_BUDGET seconds.
     # fm_run_timed's 124 means the attempt was killed at the bound with remote
     # completion unknown - the enqueue may have landed - so it exits through
@@ -1074,15 +1074,15 @@ else
     # retry that would only wait out the same busy remote queue again. (A
     # remote job's own timeout also relays as 124; treating it as unconfirmed
     # stays safe because the remote enqueue deduplicates.)
-    printf '%s' "$MESSAGE" | fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" --stdin \
-      "$TARGET_REMOTE_ID" fm-remote-secondmate-control.sh send-stdin "${REMOTE_SEND_ARGS[@]}" || remote_rc=$?
+    printf '%s' "$MESSAGE" | fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-mate.sh" --stdin \
+      steer "$TARGET_REMOTE_ID" ${REMOTE_SEND_FF:+"$REMOTE_SEND_FF"} || remote_rc=$?
     if [ "$remote_rc" -eq 124 ]; then
       remote_completion_unknown=1
     elif [ "$remote_rc" -eq 255 ]; then
       remote_completion_unknown=1
       remote_rc=0
-      printf '%s' "$MESSAGE" | fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" --stdin \
-        "$TARGET_REMOTE_ID" fm-remote-secondmate-control.sh send-stdin "${REMOTE_SEND_ARGS[@]}" || remote_rc=$?
+      printf '%s' "$MESSAGE" | fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-mate.sh" --stdin \
+        steer "$TARGET_REMOTE_ID" ${REMOTE_SEND_FF:+"$REMOTE_SEND_FF"} || remote_rc=$?
     fi
     fm_lock_release "$REMOTE_META_LOCK"
     if [ "$remote_rc" -ne 0 ] && [ "$remote_completion_unknown" -eq 1 ]; then
