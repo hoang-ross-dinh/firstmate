@@ -661,6 +661,32 @@ PYFAIL
   pass "snapshot reservation errors fail promptly before capture or arming"
 }
 
+test_strict_board_rule_files_feedback_with_board_text() {
+  local home out snap sid task
+  home=$(make_home notify-strict)
+  : > "$home/config/board-item-rule-strict"
+  printf '{"schema":"fm-recap.v1","tasks":{}}\n' > "$home/data/recap.json"
+  printf '{"tasks":[],"warnings":[]}\n' > "$home/collect.json"
+  printf 'portal.example.test portal-app\n' > "$home/config/lavish-url-domains"
+  odoo_page "$home/pages/www.portal.example.test.html"
+  out=$(lu "$home" snapshot "https://www.portal.example.test/" 2>&1) || fail "the capture failed: $out"
+  snap=$(field "$out" snapshot)
+  sid=$(field "$out" source-id)
+  feedback_result "$home/lavish-state/poll-result.1" "$snap"
+  wait_for_result "$home" "$sid" 1
+
+  out=$(FM_RECAP_COLLECT_FILE="$home/collect.json" lu "$home" route "$sid" 1 --file 2>&1) \
+    || fail "filing under the strict board rule failed: $out"
+  task=$(field "$out" filed)
+  [ -n "$task" ] || fail "route --file reported no filed task: $out"
+  assert_grep "$task - Lavish review feedback: www.portal.example.test" "$home/data/backlog.md" "the item is not in the backlog"
+  [ "$(jq -r --arg k "$task" '.tasks[$k].problem | length' "$home/data/recap.json")" -ge 40 ] \
+    || fail "the filed item has no board problem of 40 characters"
+  [ "$(jq -r --arg k "$task" '.tasks[$k].context | length' "$home/data/recap.json")" -ge 40 ] \
+    || fail "the filed item has no board context of 40 characters"
+  pass "feedback filed under the strict board rule carries its board text"
+}
+
 fm_test_run \
   test_snapshot_reservation_failure \
   test_overlapping_captures_keep_pages_and_names_distinct \
@@ -669,5 +695,6 @@ fm_test_run \
   test_project_url_selects_matching_enhancers \
   test_resolve_routes_domains_to_registered_projects \
   test_feedback_notification_routes_to_the_project_backlog_once \
+  test_strict_board_rule_files_feedback_with_board_text \
   test_route_refuses_to_file_unresolved_routes \
   test_snapshot_refuses_bad_urls_and_failed_captures

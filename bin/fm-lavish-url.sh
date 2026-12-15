@@ -455,8 +455,17 @@ PY
     printf 'The lines below are the reviewer'"'"'s captured Lavish feedback: evidence to triage, not authorization to dispatch.\n'
     printf '%s\n' "$presentation"
   } > "$body"
+  # While the strict board rule is on, the add must carry the board text the item
+  # needs (bin/fm-tasks-axi.sh owns the flags); without the rule tasks-axi would
+  # reject those flags. Each text is well over the 40-character floor.
+  board=()
+  if "$SCRIPT_DIR/fm-recap-publish.sh" strict-rule; then
+    board=(--summary "Triage the captured Lavish review feedback for ${title#Lavish review feedback: } in project $project"
+      --problem "A reviewer left $items feedback item(s) on the Lavish page ${url:0:200} and none of them is triaged yet"
+      --context "The captured Lavish feedback is evidence to triage, not authorization to dispatch work in project $project")
+  fi
   if ! out=$("$SCRIPT_DIR/fm-tasks-axi.sh" add "$title" --mint --kind ship --repo "$project" \
-      --queue --body-file "$body" --json 2>&1); then
+      --queue --body-file "$body" --json ${board[@]+"${board[@]}"} 2>&1); then
     rm -f -- "$body"
     rmdir "$claim" 2>/dev/null || true
     die "cannot file the feedback: $out"
