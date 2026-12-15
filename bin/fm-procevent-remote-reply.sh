@@ -80,7 +80,7 @@ CURSOR_DIR="$STATE/remote-replies"
 REMOTE_LOG='state/parent-replies.status'
 WAIT_SECONDS=${FM_REMOTE_REPLY_WAIT_SECONDS:-55}
 MAX_DOC_BYTES=${FM_REMOTE_REPLY_MAX_DOC_BYTES:-262144}
-# fm-on.sh returns ssh's status unchanged, so 255 alone means unavailable
+# fm-mate.sh (ssh adapter) returns ssh's status unchanged, so 255 alone means unavailable
 # transport or unknown remote completion. Any other nonzero status is the remote
 # reader's own refusal of that path at that moment. The reader has no permanence
 # vocabulary - a report the mate has not finished writing refuses exactly like a
@@ -322,7 +322,7 @@ cmd_source() {
   output=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-remote-reply-source.XXXXXX") \
     || die "cannot stage remote reply source output"
   SOURCE_OUT=$output
-  "$SCRIPT_DIR/fm-on.sh" "$id" fm-remote-delta-read.sh \
+  "$SCRIPT_DIR/fm-mate.sh" read-replies "$id" \
     "$REMOTE_LOG" "$CURSOR_OFFSET" "$CURSOR_HASH" "$WAIT_SECONDS" \
     < /dev/null > "$output" || rc=$?
   if [ "$rc" -eq "$WINDOW_CLOSED_EMPTY" ]; then
