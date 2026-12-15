@@ -673,7 +673,7 @@ secondmate_sync() {
     left=$(( deadline - $(date +%s) ))
     if [ "$left" -lt 1 ]; then
       sync_rc=124
-    elif sync_out=$(fm_run_timed "$left" "$SCRIPT_DIR/fm-on.sh" "$id" fm-remote-secondmate-control.sh sync "$id" \
+    elif sync_out=$(fm_run_timed "$left" "$SCRIPT_DIR/fm-mate.sh" sync-code "$id" \
       "$primary_head" < /dev/null 2>&1); then
       :
     else

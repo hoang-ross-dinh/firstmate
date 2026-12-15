@@ -1744,7 +1744,7 @@ spawn_remote_secondmate() {
   # host, so the commit is resolved here and handed over for the host to import
   # and fast-forward to. A skipped sync warns and launches the home unchanged.
   if sm_primary_head=$(primary_head_commit "$FM_ROOT"); then
-    if sync_out=$("$SCRIPT_DIR/fm-on.sh" "$id" fm-remote-secondmate-control.sh sync "$id" \
+    if sync_out=$("$SCRIPT_DIR/fm-mate.sh" sync-code "$id" \
       "$sm_primary_head" </dev/null 2>&1); then
       :
     else
