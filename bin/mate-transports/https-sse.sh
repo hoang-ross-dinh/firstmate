@@ -36,7 +36,9 @@
 #       state/fmbus/replies/<id>/state/parent-replies.status, and this verb
 #       creates that folder, which subscribes the mate. It runs
 #       fm-remote-delta-read.sh against the spool. A break marker from the
-#       listener gives the delta reader's continuity-broken result. An empty
+#       listener gives the delta reader's continuity-broken result once, and the
+#       folder moves aside to .broken-<id>-<epoch>, so a read from offset 0
+#       subscribes again and gets a new copy. An empty
 #       window exits 75 only when the listener's caught-up marker names the
 #       spool size and is no older than the window start; otherwise it exits 76,
 #       so a dead stream is never read as a caught-up channel. The Bosun repeats
@@ -166,6 +168,10 @@ read_replies() { # <log> <offset> <prefix-sha256> <wait>
     printf 'schema=fm-remote-delta.v1\nstatus=continuity-broken\npath=%s\nfrom_offset=%s\nto_offset=%s\n' "$1" "$2" "$size"
     printf 'from_prefix_sha256=%s\nto_prefix_sha256=%s\n' "$3" "$hash"
     printf 'payload_sha256=%s\npayload_bytes=0\nreason=stream-%s\n\n' "$(printf '' | shasum -a 256 | awk '{print $1}')" "$reason"
+    # The caller escalates the break and stops; its recovery restarts at offset 0.
+    # Moving the copy aside lets that restart read a new copy from the box, as the
+    # ssh route rereads the box file. A leading dot keeps the listener off it.
+    mv -- "$folder" "$FM_HOME/state/fmbus/replies/.broken-$id-$(date +%s)" 2>/dev/null || true
     exit 0
   fi
   started=$(date +%s)

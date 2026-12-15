@@ -48,10 +48,18 @@ The `update` host form with `--commit` SHALL refuse a dirty tree or a non-fast-f
 
 ### Requirement: Reply reads from the listener copy
 WHEN a caller runs `fm-mate.sh read-replies <id> state/parent-replies.status <offset> <hash> <wait>` on the https-sse route, the adapter SHALL read the listener's copy of the mate's reply file on the laptop.
-IF the listener left a break marker, THEN the adapter SHALL print a continuity-break result with the marker's reason.
-WHEN the window closes empty, the adapter SHALL exit 75 only if the listener's last `caught-up` names the copy size and arrived during the window. Otherwise it SHALL exit 76.
+WHEN the window closes empty, the adapter SHALL exit 75 only if the listener's last `caught-up` names the copy size and arrived during the window.
+IF the window closes empty without such a `caught-up`, THEN the adapter SHALL exit 76.
 
 #### Scenario: no live stream
 - GIVEN a reply copy and no running listener
 - WHEN the read window closes empty
 - THEN the exit status is 76
+
+### Requirement: A reply stream break
+IF the listener left a break marker, THEN the adapter SHALL print a continuity-break result with the marker's reason and move the copy aside.
+
+#### Scenario: recovery after a break
+- GIVEN a break marker for mate `web`
+- WHEN one read reports the break and a later read starts at offset 0
+- THEN the later read gets a new copy of the box file from its start

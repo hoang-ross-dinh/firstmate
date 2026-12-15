@@ -252,10 +252,28 @@ test_reply_reads_use_the_listener_spool() {
   out=$(mate read-replies web state/parent-replies.status 4 "$hash4" 2) || fail "a broken stream read failed"
   printf '%s\n' "$out" | grep -qx 'status=continuity-broken' || fail "a break marker gave no continuity break: $out"
   printf '%s\n' "$out" | grep -qx 'reason=stream-prefix-changed' || fail "the break reason is lost: $out"
+  [ ! -e "$LAPTOP/state/fmbus/replies/web" ] || fail "the broken copy was not moved aside"
+  # The caller's recovery restarts at offset 0: that read subscribes again and copies the box file anew.
+  printf 'two\n' >> "$log"
+  FM_HOME="$LAPTOP" FM_BUS_REPLY_RESCAN=0.2 FM_BUS_BACKOFF_MIN=0.1 FM_BUS_BACKOFF_MAX=0.5 \
+    FM_BUS_INBOX=/usr/bin/true "$ROOT/bin/fm-bus.sh" run listen 2>> "$TMP_ROOT/listen.err" &
+  LISTEN_PID=$!
+  out=$(mate read-replies web state/parent-replies.status 0 "$empty" 10) || fail "the read after a break failed"
+  printf '%s\n' "$out" | grep -qx 'status=delta' || fail "the read after a break returned no delta: $out"
+  printf '%s\n' "$out" | sed '1,/^$/d' | head -1 | grep -qx 'one' || fail "the new copy does not start at the box file start: $out"
+  rc=0
+  while [ "$(cat "$spool" 2>/dev/null)" != "$(printf 'one\ntwo')" ]; do
+    rc=$((rc + 1))
+    [ "$rc" -lt 50 ] || fail "the new copy is not the whole box file: $(cat "$spool")"
+    sleep 0.1
+  done
+  kill "$LISTEN_PID" 2>/dev/null || true
+  wait "$LISTEN_PID" 2>/dev/null || true
+  LISTEN_PID=
   rc=0
   mate read-replies web state/other.status 0 "$empty" 1 > /dev/null 2>&1 || rc=$?
   expect_code 254 "$rc" "a read of another file"
-  pass "reply reads use the listener spool: a delta, 75 only on a live stream, 76 otherwise, and a break marker"
+  pass "reply reads use the listener spool: a delta, 75 only on a live stream, 76 otherwise, and a break that a read from offset 0 recovers"
 }
 
 test_a_real_entrypoint_serves_fetch_file() {
