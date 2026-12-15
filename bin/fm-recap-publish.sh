@@ -21,6 +21,7 @@
 #   fm-recap-publish.sh recap-path
 #   fm-recap-publish.sh restore [<recap.json>] [--force]
 #   fm-recap-publish.sh check [--enforce] [<recap.json>]
+#   fm-recap-publish.sh strict-rule
 #
 # publish   Append exactly one iteration to the log, then build the board
 #           through `fm-bearings-board.sh build`, which owns the Lavish session
@@ -48,6 +49,11 @@
 #           edit: it prints nothing and exits 0 while the rule is switched off.
 #           It also reports an open task that has no entry in <recap.json> as a
 #           warning on stderr and does not count it as a failure.
+#
+# strict-rule
+#           Print nothing. Exit 0 while THE STRICT BOARD RULE below is switched on
+#           in this home, 1 while it is off. bin/fm-tasks-axi.sh and
+#           bin/fm-captain-hold.sh ask it, so the switch has one reader.
 #
 # THE RECAP FILE. <recap.json> is optional for publish. Without it, publish reads
 # $DATA/recap.json, the gitignored data/ directory of the firstmate home, which
@@ -1015,6 +1021,7 @@ case "${1-}" in
   recap-path) printf '%s\n' "$RECAP_DEFAULT" ;;
   restore) shift; command_restore "$@" ;;
   check) shift; command_check "$@" ;;
+  strict-rule) strict_rule_on ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;
 esac

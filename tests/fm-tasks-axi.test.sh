@@ -280,6 +280,155 @@ test_wrapper_single_home() {
   pass "fm-tasks-axi.sh keeps the single-home layout addressing its own code-root backlog"
 }
 
+# --- the strict board rule at add time ---------------------------------------
+# While config/board-item-rule-strict exists, add must carry the board text and
+# writes the board entry in the same step. FM_RECAP_COLLECT_FILE stands in for the
+# backlog collection, so the check judges exactly the items a case names.
+
+TEXT_S='Fix the pipeline so every second mate item carries its own board text'
+TEXT_P='Items created without text stop the whole board from publishing later on'
+TEXT_C='The captain reads the board to choose, so each item needs the facts to do so'
+
+strict_home() {  # <name> [empty-tasks-collection]; prints the case directory
+  local dir
+  dir=$(make_split "$1")
+  : > "$dir/home/config/board-item-rule-strict"
+  printf '{"schema":"fm-recap.v1","tasks":{}}\n' > "$dir/home/data/recap.json"
+  printf '{"tasks":[],"warnings":[]}\n' > "$dir/collect.json"
+  printf '%s\n' "$dir"
+}
+
+# add through the wrapper with the collection pinned; stderr and stdout land in
+# $dir/out.txt, the status in STATUS.
+strict_add_run() {  # <case-dir> <args...>
+  local dir=$1
+  shift
+  STATUS=0
+  (cd "$dir/code" && FM_HOME="${ADD_HOME:-$dir/home}" FM_ROOT_OVERRIDE="$dir/code" \
+    FM_RECAP_COLLECT_FILE="$dir/collect.json" "$WRAPPER" add "$@") > "$dir/out.txt" 2>&1 || STATUS=$?
+}
+
+test_strict_add_requires_board_text() {
+  local dir out
+  dir=$(strict_home strict-missing)
+  strict_add_run "$dir" board-a "a board item"
+  assert_equals 2 "$STATUS" "an add with no board text must be refused"
+  assert_contains "$(cat "$dir/out.txt")" "--summary" "the refusal must name the missing flag"
+  assert_no_grep "board-a" "$dir/home/data/backlog.md" "a refused add must not write the row"
+
+  strict_add_run "$dir" board-a "a board item" --summary "$TEXT_S" --problem "too short" --context "$TEXT_C"
+  assert_equals 2 "$STATUS" "a short --problem must be refused"
+  assert_contains "$(cat "$dir/out.txt")" "--problem" "the refusal must name the short flag"
+
+  strict_add_run "$dir" board-a "a board item" --summary "$TEXT_S" --problem "$TEXT_P"
+  assert_equals 2 "$STATUS" "a missing --context must be refused"
+  assert_contains "$(cat "$dir/out.txt")" "--context" "the refusal must name --context"
+  assert_no_grep "board-a" "$dir/home/data/backlog.md" "a refused add must not write the row"
+  out=$(jq -c '.tasks' "$dir/home/data/recap.json")
+  assert_equals '{}' "$out" "a refused add must not write a board entry"
+  pass "strict add refuses a missing or short board text and names the flag"
+}
+
+test_strict_add_writes_row_and_entry() {
+  local dir
+  dir=$(strict_home strict-ok)
+  strict_add_run "$dir" board-a "a board item" --kind ship --summary "$TEXT_S" --problem "$TEXT_P" \
+    --context "$TEXT_C" --option "term=A,means=Do the first thing,next=Then this" --theme BA
+  assert_equals 0 "$STATUS" "an add with the board text must succeed: $(cat "$dir/out.txt")"
+  assert_grep "board-a" "$dir/home/data/backlog.md" "the row did not land"
+  assert_equals "$TEXT_P" "$(jq -r '.tasks["board-a"].problem' "$dir/home/data/recap.json")" "the entry lost its problem"
+  assert_equals BA "$(jq -r '.tasks["board-a"].theme' "$dir/home/data/recap.json")" "the entry lost its theme"
+  assert_equals A "$(jq -r '.tasks["board-a"].options[0].term' "$dir/home/data/recap.json")" "the entry lost its option"
+
+  strict_add_run "$dir" board-bcdefghijklmnopqrst "a second item" --summary "$TEXT_S" --problem "$TEXT_P" --context "$TEXT_C"
+  assert_equals 0 "$STATUS" "a second add must succeed: $(cat "$dir/out.txt")"
+  assert_equals board-bcdefghijk "$(jq -r '.tasks["board-bcdefghijklmnopqrst"].theme' "$dir/home/data/recap.json")" \
+    "the default theme is the id cut to 16 characters"
+  pass "strict add writes the row and its board entry in one step"
+}
+
+test_strict_add_mint_reads_the_id() {
+  local dir id
+  dir=$(strict_home strict-mint)
+  strict_add_run "$dir" "minted item" --mint --summary "$TEXT_S" --problem "$TEXT_P" --context "$TEXT_C"
+  assert_equals 0 "$STATUS" "a minted add must succeed: $(cat "$dir/out.txt")"
+  id=$(jq -r '.task.id' "$dir/out.txt")
+  [ -n "$id" ] && [ "$id" != null ] || fail "a minted add must print the tasks-axi JSON result"
+  assert_equals "$TEXT_S" "$(jq -r --arg k "$id" '.tasks[$k].summary' "$dir/home/data/recap.json")" \
+    "the minted id has no board entry"
+  pass "strict add with --mint writes the entry under the minted id"
+}
+
+test_strict_add_rolls_back_when_the_entry_fails() {
+  local dir
+  dir=$(strict_home strict-rollback)
+  rm "$dir/home/data/recap.json"
+  strict_add_run "$dir" board-a "a board item" --summary "$TEXT_S" --problem "$TEXT_P" --context "$TEXT_C"
+  assert_equals 1 "$STATUS" "an add whose entry cannot be written must fail"
+  assert_contains "$(cat "$dir/out.txt")" "the new row was removed" "the failure must say the row was removed"
+  assert_no_grep "board-a" "$dir/home/data/backlog.md" "a half-created row stayed in the backlog"
+
+  # Another open item that already breaks the rule refuses the edit the same way.
+  printf '{"schema":"fm-recap.v1","tasks":{"other":{"summary":"x","theme":"OT"}}}\n' > "$dir/home/data/recap.json"
+  printf '{"tasks":[{"key":"other","state":"queued","waiting":false}],"warnings":[]}\n' > "$dir/collect.json"
+  strict_add_run "$dir" board-b "another item" --summary "$TEXT_S" --problem "$TEXT_P" --context "$TEXT_C"
+  assert_equals 1 "$STATUS" "an add that the strict check refuses must fail"
+  assert_contains "$(cat "$dir/out.txt")" "task other" "the refusal must name the failing item"
+  assert_no_grep "board-b" "$dir/home/data/backlog.md" "a refused entry left its row behind"
+  assert_equals '["other"]' "$(jq -c '.tasks | keys' "$dir/home/data/recap.json")" "a refused entry must not reach the recap file"
+  pass "strict add removes the new row when its board entry fails"
+}
+
+test_strict_off_add_is_unchanged() {
+  local dir
+  dir=$(make_split strict-off)
+  printf '{"schema":"fm-recap.v1","tasks":{}}\n' > "$dir/home/data/recap.json"
+  STATUS=0
+  wrapper_from_code "$dir" add plain-1 "plain item" >/dev/null || STATUS=$?
+  assert_equals 0 "$STATUS" "an add with no board text must work while the rule is off"
+  assert_grep "plain-1" "$dir/home/data/backlog.md" "the row did not land"
+  STATUS=0
+  wrapper_from_code "$dir" add plain-2 "plain item" --summary "$TEXT_S" >/dev/null 2>&1 || STATUS=$?
+  assert_equals 2 "$STATUS" "the board flags must reach tasks-axi untouched while the rule is off"
+  assert_equals '{}' "$(jq -c '.tasks' "$dir/home/data/recap.json")" "the rule is off, so no entry may be written"
+  pass "add is unchanged while the strict board rule is off"
+}
+
+# A local second mate keeps its backlog in its own home and its board entry in the
+# parent's recap file under "<mate>:<id>"; a remote mate has no local board.
+make_mate() {  # <case-dir> <route>
+  local dir=$1 route=$2
+  mkdir -p "$dir/mate/data" "$dir/mate/state" "$dir/mate/config"
+  empty_backlog "$dir/mate/data/backlog.md"
+  fm_test_tasks_toml "$dir/mate/.tasks.toml"
+  : > "$dir/mate/config/board-item-rule-strict"
+  printf 'mate1' > "$dir/mate/.fm-secondmate-home"
+  if [ "$route" = local ]; then
+    printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$dir/home" > "$dir/mate/.fm-secondmate-parent"
+  else
+    printf 'schema=fm-secondmate-parent.v1\nroute=remote\n' > "$dir/mate/.fm-secondmate-parent"
+  fi
+}
+
+test_strict_add_in_a_mate_home() {
+  local dir
+  dir=$(strict_home strict-mate)
+  make_mate "$dir" local
+  ADD_HOME="$dir/mate" strict_add_run "$dir" mate-a "a mate item" --summary "$TEXT_S" --problem "$TEXT_P" --context "$TEXT_C"
+  assert_equals 0 "$STATUS" "a local mate add must succeed: $(cat "$dir/out.txt")"
+  assert_grep "mate-a" "$dir/mate/data/backlog.md" "the row must land in the mate's backlog"
+  assert_equals "$TEXT_P" "$(jq -r '.tasks["mate1:mate-a"].problem' "$dir/home/data/recap.json")" \
+    "the entry must land in the parent's recap file under <mate>:<id>"
+  assert_equals "" "$(ls "$dir/mate/data" | grep '^recap' || true)" "the mate must not grow its own recap file"
+
+  rm "$dir/mate/data/backlog.md"; empty_backlog "$dir/mate/data/backlog.md"
+  make_mate "$dir" remote
+  ADD_HOME="$dir/mate" strict_add_run "$dir" mate-b "a remote mate item" --summary "$TEXT_S" --problem "$TEXT_P" --context "$TEXT_C"
+  assert_equals 2 "$STATUS" "a remote mate cannot reach the board, so add must be refused"
+  assert_no_grep "mate-b" "$dir/mate/data/backlog.md" "a refused remote add must not write the row"
+  pass "strict add writes a local mate's entry into the parent's recap file and refuses a remote mate"
+}
+
 test_guard_reports_regular_code_root_backlog
 test_guard_reports_foreign_link_and_archive
 test_guard_silent_for_single_home
@@ -291,6 +440,16 @@ if [ "$HAVE_TASKS_AXI" = 1 ]; then
   test_wrapper_refusals
   test_wrapper_refuses_add_start
   test_wrapper_single_home
+  if command -v jq >/dev/null 2>&1; then
+    test_strict_add_requires_board_text
+    test_strict_add_writes_row_and_entry
+    test_strict_add_mint_reads_the_id
+    test_strict_add_rolls_back_when_the_entry_fails
+    test_strict_off_add_is_unchanged
+    test_strict_add_in_a_mate_home
+  else
+    echo "skip: jq not found; strict board rule cases not run"
+  fi
 else
   echo "skip: tasks-axi not found; home-addressing cases not run"
 fi

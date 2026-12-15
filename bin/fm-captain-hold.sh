@@ -21,7 +21,8 @@
 #
 # Usage:
 #   fm-captain-hold.sh hold <task-id> --reason <reason> \
-#     [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD]
+#     [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD] \
+#     [--option term=..,means=..[,next=..]]...
 #   fm-captain-hold.sh answer <task-id> --decision-file <path> [--release]
 #   fm-captain-hold.sh pr-policy <task-id> <PR-url> <merged|closed|terminal> <close|release>
 #   fm-captain-hold.sh settle-pr <task-id> <PR-url>
@@ -58,6 +59,17 @@
 # `--until` records the captain's own deferral date through `tasks-axi hold
 # --until`, so a "revisit later" answer is stored as a date instead of a live
 # card.
+#
+# THE STRICT BOARD RULE. While config/board-item-rule-strict exists (see
+# bin/fm-recap-publish.sh), `hold` refuses, before it writes anything, a task whose
+# board entry holds neither options nor questions, because the board refuses to
+# publish an item that waits on the captain without them. `--option` (repeatable,
+# the bin/fm-board-item.sh flag) sets the entry's options in the same call. It
+# needs the entry to exist already, so a task that has none, which includes a row
+# this `hold` would create, is refused with the commands that create one
+# (bin/fm-tasks-axi.sh add, bin/fm-board-item.sh --new). The entry lives in the
+# board owner's recap file (bin/fm-board-owner-lib.sh). While the rule is off,
+# `--option` is refused and nothing else changes.
 #
 # `answer` records the captain's exact words and resolves the call in the same
 # act. It requires a non-empty captain decision file of at most 8192 bytes.
@@ -289,6 +301,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 # shellcheck source=bin/fm-hold-reason-lib.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-hold-reason-lib.sh"
+# shellcheck source=bin/fm-board-owner-lib.sh disable=SC1091
+. "$SCRIPT_DIR/fm-board-owner-lib.sh"
 # shellcheck source=bin/fm-parent-channel-lib.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-parent-channel-lib.sh"
@@ -1166,9 +1180,36 @@ verify_entry_durable() {  # <origin-or-empty> <entry>; prints "<id> <how> <origi
   printf '%s %s %s\n' "$id" "$how" "$origin_state"
 }
 
+# THE STRICT BOARD RULE for `hold`, see the header. Runs before any write, so a
+# refused hold leaves the backlog as it was. Only the board entry is touched, and
+# only to set options the caller gave.
+require_board_options() {  # <task-id> [<option spec>...]
+  local id=$1 entry n
+  shift
+  if ! "$SCRIPT_DIR/fm-recap-publish.sh" strict-rule; then
+    [ "$#" -eq 0 ] || fail "--option applies only while the strict board rule is on"
+    return 0
+  fi
+  fm_board_owner_resolve "$FM_HOME" "$id" || fail "$FM_BOARD_ERROR"
+  entry=$(fm_board_item --key "$FM_BOARD_KEY" --show 2>/dev/null) \
+    || fail "the strict board rule is on and $id has no board entry, so create the item with bin/fm-tasks-axi.sh add --summary ... --problem ... --context ... before holding it"
+  if [ "$#" -gt 0 ]; then
+    local args=() opt
+    for opt in "$@"; do args+=(--option "$opt"); done
+    fm_board_item --key "$FM_BOARD_KEY" "${args[@]}" --no-publish >/dev/null \
+      || fail "could not set the options of the board entry for $id"
+    return 0
+  fi
+  n=$(jq -r '((.options // []) | length) + ((.questions // []) | length)' <<< "$entry") \
+    || fail "cannot read the board entry of $id"
+  [ "$n" -gt 0 ] \
+    || fail "the strict board rule is on and the board entry of $id has no options, so add them to this call with --option term=..,means=..[,next=..] (1 to 6)"
+}
+
 command_hold() {
   local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
   local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0
+  local options=()
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
@@ -1178,6 +1219,7 @@ command_hold() {
       --repo) shift; repo=${1:-} ;;
       --origin) shift; origin=${1:-} ;;
       --until) shift; until=${1:-} ;;
+      --option) shift; options+=("${1:-}") ;;
       *) usage >&2; exit 2 ;;
     esac
     shift
@@ -1200,6 +1242,7 @@ command_hold() {
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) : ;;
     *) fail "FM_CAPTAIN_HOLD_NOW must be a UTC YYYY-MM-DDTHH:MM:SSZ timestamp" ;;
   esac
+  require_board_options "$id" ${options[@]+"${options[@]}"}
   acquire_task_control_lock "$id"
   require_tasks_axi
   if task_show "$id"; then

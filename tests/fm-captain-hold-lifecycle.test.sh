@@ -2792,6 +2792,85 @@ SH
   pass "marked hold reasons round-trip through public reads, fleet, startup, and return without changing other fields"
 }
 
+# --- the strict board rule at hold time ---------------------------------------
+# While config/board-item-rule-strict exists, hold refuses a task whose board
+# entry has no options. FM_RECAP_COLLECT_FILE stands in for the backlog collection.
+
+strict_hold_home() {  # <name> [entry-json]; prints the home
+  local home
+  home=$(make_home "$1")
+  : > "$home/config/board-item-rule-strict"
+  printf '{"tasks":[],"warnings":[]}\n' > "$home/collect.json"
+  printf '{"schema":"fm-recap.v1","tasks":{"call-1":%s}}\n' "${2:-{\}}" > "$home/data/recap.json"
+  (cd "$home" && tasks-axi add call-1 "Captain call" --file "$home/data/backlog.md") >/dev/null 2>&1 \
+    || fail "could not create the fixture row"
+  printf '%s\n' "$home"
+}
+
+hold_with_board() {  # <home> <args...>; stderr to $home/err.txt, status in STATUS
+  local home=$1
+  shift
+  STATUS=0
+  FM_RECAP_COLLECT_FILE="$home/collect.json" run_captain "$home" hold "$@" >/dev/null 2> "$home/err.txt" || STATUS=$?
+}
+
+test_strict_hold_requires_board_options() {
+  local home
+  home=$(strict_hold_home strict-hold-none '{"summary":"s","theme":"CC"}')
+  hold_with_board "$home" call-1 --reason "needs a choice"
+  assert_equals 1 "$STATUS" "a hold whose board entry has no options must be refused"
+  assert_contains "$(cat "$home/err.txt")" "--option" "the refusal must name the flag that adds options"
+  assert_no_grep "hold_kind" "$home/data/backlog.md" "a refused hold must leave the row unheld"
+  [ "$(cd "$home" && tasks-axi show call-1 --file "$home/data/backlog.md" 2>/dev/null | grep -c 'held: yes')" = 0 ] \
+    || fail "a refused hold held the task"
+
+  hold_with_board "$home" call-1 --reason "needs a choice" --option "term=A,means=Do the thing,next=Then more"
+  assert_equals 0 "$STATUS" "a hold that carries its options must succeed: $(cat "$home/err.txt")"
+  assert_equals A "$(jq -r '.tasks["call-1"].options[0].term' "$home/data/recap.json")" "the options must reach the board entry"
+  [ "$(cd "$home" && tasks-axi show call-1 --file "$home/data/backlog.md" 2>/dev/null | grep -c 'held: yes')" = 1 ] \
+    || fail "the task is not held"
+  pass "strict hold refuses a board entry with no options and accepts options on the call"
+}
+
+test_strict_hold_accepts_existing_options_and_questions() {
+  local home
+  home=$(strict_hold_home strict-hold-opts '{"summary":"s","theme":"CC","options":[{"term":"A","means":"m","next":"n"}]}')
+  hold_with_board "$home" call-1 --reason "needs a choice"
+  assert_equals 0 "$STATUS" "an entry that already holds options must pass: $(cat "$home/err.txt")"
+
+  home=$(strict_hold_home strict-hold-q '{"summary":"s","theme":"CC","questions":[{"id":"Q1","text":"t","context":"c","options":[{"term":"A","means":"m"}]}]}')
+  hold_with_board "$home" call-1 --reason "needs a choice"
+  assert_equals 0 "$STATUS" "an entry that holds questions must pass: $(cat "$home/err.txt")"
+  pass "strict hold passes an entry that already holds options or questions"
+}
+
+test_strict_hold_requires_a_board_entry() {
+  local home
+  home=$(strict_hold_home strict-hold-noentry)
+  printf '{"schema":"fm-recap.v1","tasks":{}}\n' > "$home/data/recap.json"
+  hold_with_board "$home" call-1 --reason "needs a choice" --option "term=A,means=m"
+  assert_equals 1 "$STATUS" "a hold with no board entry must be refused even with --option"
+  assert_contains "$(cat "$home/err.txt")" "fm-tasks-axi.sh add" "the refusal must name the command that creates the item"
+  hold_with_board "$home" new-call --reason "needs a choice" --title "A new call"
+  assert_equals 1 "$STATUS" "a hold that would create a row with no entry must be refused"
+  (cd "$home" && tasks-axi show new-call --file "$home/data/backlog.md") >/dev/null 2>&1 \
+    && fail "a refused hold created the row"
+  pass "strict hold refuses a task that has no board entry"
+}
+
+test_strict_off_hold_is_unchanged() {
+  local home
+  home=$(make_home strict-off-hold)
+  (cd "$home" && tasks-axi add call-1 "Captain call" --file "$home/data/backlog.md") >/dev/null 2>&1 || fail "fixture row"
+  STATUS=0
+  run_captain "$home" hold call-1 --reason "needs a choice" >/dev/null 2>&1 || STATUS=$?
+  assert_equals 0 "$STATUS" "a hold with no board entry must work while the rule is off"
+  STATUS=0
+  run_captain "$home" hold call-1 --reason "again" --option "term=A,means=m" >/dev/null 2>&1 || STATUS=$?
+  assert_equals 1 "$STATUS" "--option is refused while the rule is off"
+  pass "hold is unchanged while the strict board rule is off"
+}
+
 test_answer_words_are_opt_in
 test_hold_reason_round_trips_awkward_characters
 test_uninventoried_report_decision_refuses_completion
@@ -2833,3 +2912,7 @@ test_verify_names_the_unresolvable_legacy_id_once
 test_verify_resolves_a_pre_collapse_key_through_its_derived_marker
 test_captain_hold_mutations_address_the_beads_backend
 test_hold_creates_a_captain_row_when_beads_requires_due_without_custom_type
+test_strict_hold_requires_board_options
+test_strict_hold_accepts_existing_options_and_questions
+test_strict_hold_requires_a_board_entry
+test_strict_off_hold_is_unchanged
