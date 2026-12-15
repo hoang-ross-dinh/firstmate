@@ -1796,7 +1796,7 @@ spawn_remote_secondmate() {
   fi
   launch_args=("$id" "$harness" "$model" "$effort" "$backend")
   [ -z "$remote_traceparent" ] || launch_args+=("$remote_traceparent")
-  if out=$("$SCRIPT_DIR/fm-on.sh" "$id" fm-remote-secondmate-control.sh launch \
+  if out=$("$SCRIPT_DIR/fm-mate.sh" launch \
     "${launch_args[@]}" </dev/null 2>&1); then
     rc=0
   else
