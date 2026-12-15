@@ -187,7 +187,7 @@ fm_secondmate_liveness_probe() {  # <meta> <id> <full|poll>
     case "$agent_state" in
       alive)
         if [ "$mode" = full ]; then
-          if route_out=$("$FM_SM_LIVE_LIB_DIR/fm-on.sh" "$id" fm-remote-secondmate-control.sh route "$id" < /dev/null 2>/dev/null); then
+          if route_out=$("$FM_SM_LIVE_LIB_DIR/fm-mate.sh" route "$id" < /dev/null 2>/dev/null); then
             remote_rc=0
           else
             remote_rc=$?
