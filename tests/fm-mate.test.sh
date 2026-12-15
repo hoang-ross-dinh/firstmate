@@ -37,7 +37,7 @@ cat > "$REG" <<'EOF2'
 - mac - Mac mini (host: mac1; root: /r/fm; home: /h/mac; scope: mac; projects: a; added 2026-12-15)
 - mac2 - Explicit ssh (transport: ssh; host: mac2; root: /r/fm2; home: /h/mac2; scope: mac; projects: a; added 2026-12-15)
 - bad - Bad transport (transport: carrier-pigeon; host: mac3; root: /r/fm3; home: /h/mac3; scope: mac; projects: a; added 2026-12-15)
-- sse - Needs an adapter that is not installed (transport: https-sse; host: box; root: /r/b; home: /h/box; scope: mac; projects: a; added 2026-12-15)
+- sse - Has no bus client config (transport: https-sse; host: box; root: /r/b; home: /h/box; scope: mac; projects: a; added 2026-12-15)
 EOF2
 
 mate() { FM_HOME="$HOME_DIR" "$FIX/bin/fm-mate.sh" "$@"; }
@@ -73,6 +73,14 @@ test_front_door_refusals() {
   mate state bad >/dev/null 2>&1; rc=$?
   [ "$rc" -eq 254 ] || fail "a malformed route line exits $rc, not 254"
   mate state sse 2>"$TMP/sse.err" >/dev/null; rc=$?
+  [ "$rc" -eq 254 ] || fail "an https-sse route without a bus client config exits $rc, not 254"
+  grep -q 'is not a tailscale client config' "$TMP/sse.err" \
+    || fail "the https-sse refusal does not name the missing bus client config"
+  # A fixture without the https-sse adapter proves the missing-adapter refusal.
+  mkdir -p "$TMP/bare/bin/mate-transports"
+  cp "$FIX/bin/fm-mate.sh" "$FIX/bin/fm-secondmate-registry-lib.sh" "$FIX/bin/fm-timeout-lib.sh" "$TMP/bare/bin/"
+  cp "$FIX/bin/mate-transports/local.sh" "$FIX/bin/mate-transports/ssh.sh" "$TMP/bare/bin/mate-transports/"
+  FM_HOME="$HOME_DIR" "$TMP/bare/bin/fm-mate.sh" state sse 2>"$TMP/sse.err" >/dev/null; rc=$?
   [ "$rc" -eq 254 ] || fail "a transport without an adapter exits $rc, not 254"
   grep -q 'no adapter is installed for transport .https-sse' "$TMP/sse.err" \
     || fail "the missing-adapter refusal does not name the transport"
