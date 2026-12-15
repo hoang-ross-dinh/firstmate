@@ -1,5 +1,7 @@
 ## Why
-A second mate on the box is reached over ssh today. The `https-sse` transport replaces that route with one service on the box, the Bosun, which runs a fixed table of host commands for the laptop main over the existing mutual-TLS bus connection. The laptop main also needs the box mates' backlogs for the Fleet Recap board, and code sync needs a path that does not depend on a pushed fork.
+A second mate on the box is reached over ssh today.
+The `https-sse` transport replaces that route with one service on the box, the Bosun, which runs a fixed table of host commands for the laptop main over the existing mutual-TLS bus connection.
+The laptop main also needs the box mates' backlogs for the Fleet Recap board, and code sync needs a path that does not depend on a pushed fork.
 
 ## What Changes
 - New service `bin/fm-bosun.py`. It serves the bus routes plus `POST /op` and `GET /replies`, listens on `127.0.0.1` only, and runs each op as one job through `fm-remote-entrypoint.sh`.
