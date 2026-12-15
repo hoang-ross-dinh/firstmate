@@ -18,6 +18,7 @@ Usage (run through bin/fm-bus.sh, which parses config/fmbus):
   tailscale.py check
   tailscale.py flush
   tailscale.py open-tasks
+  tailscale.py mate-op --op <name> [--mate <id>] [--id <request-id>] [-- <arg>...]
 Every verb takes an optional --home <FM_HOME>. The home defaults to FM_HOME.
 
 Config: this script reads no file. bin/fm-bus.sh exports each config/fmbus key
@@ -86,6 +87,22 @@ open-tasks One line per task this home sent and that is not finished:
            last_status_epoch is the newest status, question, blocked, done or
            failed message. It reads local state and never touches the network.
 check      GET /health with the client certificate. Exit 0 on 200, 4 otherwise.
+mate-op    (client) POST /op to the Bosun (bin/fm-bosun.py owns the wire contract)
+           with stdin as the op input. It writes the op's stdout and stderr and
+           exits with the op's exit code. A 4xx refusal prints "bosun refused:
+           <reason>" and exits 254; a lost answer or a 5xx exits 255. Without
+           --id it makes a new request id, so unrelated calls never replay.
+listen     (client, also) one reply stream per subscribed second mate: a folder
+           state/fmbus/replies/<mate>/ subscribes it (rescanned every
+           FM_BUS_REPLY_RESCAN seconds, default 30). GET /replies resumes at
+           the size of the spool state/fmbus/replies/<mate>/state/parent-replies.status
+           with that file's SHA-256 as the prefix. A reply event whose offset
+           equals the spool size is appended and fsynced; a lower offset is a
+           replay and is skipped; a higher one is a gap. A caught-up event
+           writes "<offset> <epoch>" to caught-up, with this host's receive
+           time as the epoch. A break event or a gap writes the reason to
+           break and stops that stream until the file is removed. Reply events
+           write no inbox note and ring no doorbell.
 
 Environment: FM_BUS_INBOX (fm-inbox.sh path), FM_BUS_DOORBELL_GAP (5 s),
 FM_BUS_NET_TIMEOUT (10 s),
@@ -101,6 +118,8 @@ import json
 import os
 import re
 import secrets
+import base64
+import hashlib
 import signal
 import ssl
 import subprocess
@@ -953,6 +972,155 @@ def run_stream(cfg, direction, pair, stop):
         wait[0] = min(wait[0] * 2, high)
 
 
+# --- client: second-mate ops and reply streams (the Bosun, bin/fm-bosun.py) --
+
+MAX_OP_INPUT = 1024 * 1024
+MATE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+REFUSED, UNAVAILABLE = 254, 255  # bin/fm-mate.sh exit contract
+
+
+def cmd_mate_op(cfg, args):
+    cfg.need_exists()
+    if cfg.role != "client":
+        raise ConfigError("mate-op needs role=client")
+    data = sys.stdin.buffer.read(MAX_OP_INPUT + 1)
+    if len(data) > MAX_OP_INPUT:
+        print("bosun refused: op input above 1 MiB", file=sys.stderr)
+        return REFUSED
+    body = json.dumps({"id": args.id or "op-%d-%s" % (time.time(), secrets.token_hex(8)), "op": args.op, "mate": args.mate or "",
+                       "args": args.args, "stdin": base64.b64encode(data).decode()}).encode()
+    # The front door's budget bounds the call; this timeout only ends a dead path.
+    conn = connect(cfg, env_float("FM_BUS_OP_TIMEOUT", 3600))
+    try:
+        conn.request("POST", "/op?pair=%s" % urllib.parse.quote(cfg.pair), body=body,
+                     headers={"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        status, raw = resp.status, resp.read()
+    except (OSError, http.client.HTTPException) as e:
+        print("bosun unreachable or its answer was lost: %s" % e, file=sys.stderr)
+        return UNAVAILABLE
+    finally:
+        conn.close()
+    try:
+        answer = json.loads(raw)
+    except ValueError:
+        answer = {}
+    if 400 <= status < 500:
+        print("bosun refused: %s" % answer.get("error", "HTTP %d" % status), file=sys.stderr)
+        return REFUSED
+    if status != 200 or not isinstance(answer.get("rc"), int):
+        print("bosun failed: HTTP %d %s" % (status, answer.get("error", "")), file=sys.stderr)
+        return UNAVAILABLE
+    sys.stdout.buffer.write(base64.b64decode(answer.get("stdout", "")))
+    sys.stderr.buffer.write(base64.b64decode(answer.get("stderr", "")))
+    return answer["rc"]
+
+
+def reply_folder(cfg, mate):
+    return os.path.join(cfg.home, "state", "fmbus", "replies", mate)
+
+
+def sse_events(resp, stop):
+    """Yield (event, data) for each Server-Sent Event until the stream ends."""
+    name, data = "message", []
+    while not stop.is_set():
+        line = resp.readline()
+        if not line:
+            raise ConnectionError("the service closed the stream")
+        line = line.decode("utf-8", "replace").rstrip("\r\n")
+        if line == "":
+            if data:
+                yield name, "\n".join(data)
+            name, data = "message", []
+        elif line.startswith("event:"):
+            name = line[6:].strip()
+        elif line.startswith("data:"):
+            data.append(line[5:].removeprefix(" "))
+
+
+def reply_stream_once(cfg, mate, stop):
+    """Read one mate's reply stream into its spool. Return True when a break stops it."""
+    folder = reply_folder(cfg, mate)
+    spool = os.path.join(folder, "state", "parent-replies.status")
+    os.makedirs(os.path.dirname(spool), mode=0o700, exist_ok=True)
+    with open(spool, "ab+") as fh:
+        fh.seek(0)
+        held = fh.read()
+    size, digest = len(held), hashlib.sha256(held)
+    conn = connect(cfg, env_float("FM_BUS_SILENCE_TIMEOUT", 90))
+    try:
+        conn.request("GET", "/replies?pair=%s&mate=%s" % (urllib.parse.quote(cfg.pair), urllib.parse.quote(mate)),
+                     headers={"Last-Event-ID": str(size), "X-FM-Prefix-SHA256": digest.hexdigest(),
+                              "Accept": "text/event-stream"})
+        resp = conn.getresponse()
+        if resp.status != 200:
+            raise ConnectionError("the service answered HTTP %d" % resp.status)
+        for name, raw in sse_events(resp, stop):
+            try:
+                event = json.loads(raw)
+                offset = int(event.get("offset", -1))
+            except (ValueError, TypeError, AttributeError):
+                raise ConnectionError("malformed %s event" % name)
+            if name == "reply":
+                if offset < size:
+                    continue  # a replay of bytes the spool already holds
+                if offset > size:
+                    write_atomic(os.path.join(folder, "break"), "gap: offset %d above spool size %d\n" % (offset, size))
+                    return True
+                payload = base64.b64decode(event.get("b64", ""))
+                with open(spool, "ab") as fh:
+                    fh.write(payload)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                size += len(payload)
+            elif name == "caught-up" and offset == size:
+                write_atomic(os.path.join(folder, "caught-up"), "%d %d\n" % (size, int(time.time())))
+            elif name == "break":
+                write_atomic(os.path.join(folder, "break"), "%s\n" % str(event.get("reason", "unknown"))[:200])
+                return True
+    finally:
+        conn.close()
+    return False
+
+
+def run_reply_stream(cfg, mate, stop):
+    low, high = env_float("FM_BUS_BACKOFF_MIN", 1), env_float("FM_BUS_BACKOFF_MAX", 30)
+    wait = low
+    folder = reply_folder(cfg, mate)
+    while not stop.is_set() and os.path.isdir(folder) and not os.path.exists(os.path.join(folder, "break")):
+        started = time.monotonic()
+        try:
+            if reply_stream_once(cfg, mate, stop):
+                log("reply stream %s stopped: continuity break" % mate)
+                return
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            log("reply stream %s broke: %s" % (mate, e))
+        if time.monotonic() - started > high:
+            wait = low  # it was up for a while: a fresh outage starts the backoff again
+        stop.wait(wait)
+        wait = min(wait * 2, high)
+
+
+def watch_reply_streams(cfg, stop):
+    """Start one reply stream per subscribed mate folder, and rescan for new ones."""
+    root = os.path.join(cfg.home, "state", "fmbus", "replies")
+    live = {}
+    while not stop.is_set():
+        try:
+            names = os.listdir(root)
+        except OSError:
+            names = []
+        for mate in names:
+            folder = os.path.join(root, mate)
+            if not MATE_RE.match(mate) or os.path.islink(folder) or not os.path.isdir(folder):
+                continue
+            if os.path.exists(os.path.join(folder, "break")) or (mate in live and live[mate].is_alive()):
+                continue
+            live[mate] = threading.Thread(target=run_reply_stream, args=(cfg, mate, stop), daemon=True)
+            live[mate].start()
+        stop.wait(env_float("FM_BUS_REPLY_RESCAN", 30))
+
+
 def cmd_listen(cfg, args):
     cfg.need_exists()
     streams = [("out", cfg.pair)] if cfg.role == "client" else [("in", p) for p in cfg.pairs]
@@ -961,6 +1129,8 @@ def cmd_listen(cfg, args):
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
     threads = [threading.Thread(target=run_stream, args=(cfg, d, p, stop), daemon=True) for d, p in streams]
+    if cfg.role == "client":
+        threads.append(threading.Thread(target=watch_reply_streams, args=(cfg, stop), daemon=True))
     for t in threads:
         t.start()
     stop.wait()
@@ -993,6 +1163,11 @@ def build_parser():
     add("listen", cmd_listen)
     add("open-tasks", cmd_open_tasks)
     add("check", cmd_check)
+    p = add("mate-op", cmd_mate_op)
+    p.add_argument("--op", required=True)
+    p.add_argument("--mate", default="")
+    p.add_argument("--id")
+    p.add_argument("args", nargs="*")
     return parser
 
 

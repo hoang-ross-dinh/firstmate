@@ -518,5 +518,91 @@ class RepliesCase(Base):
         self.assertIn("op disabled: read-replies", self.log())
 
 
+class ClientCase(Base):
+    """The laptop side in bin/bus-transports/tailscale.py: mate-op and the reply streams."""
+
+    BUS = os.path.join(ROOT, "bin", "bus-transports", "tailscale.py")
+
+    def setUp(self):
+        super().setUp()
+        self.config("mates", "")
+        self.client = os.path.join(self.tmp, "laptop")
+        os.makedirs(self.client)
+
+    def client_env(self, **extra):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("FM_", "FMBUS_"))}
+        kv = dict(role="client", transport="tailscale", pair="alpha",
+                  url="https://%s:%d" % (LOOP, self.port), server_cert=cert("box")[0],
+                  client_cert=cert("alpha")[0], client_key=cert("alpha")[1])
+        env.update({"FMBUS_" + k.upper(): v for k, v in kv.items()})
+        env.update(FM_BUS_BACKOFF_MIN="0.1", FM_BUS_BACKOFF_MAX="0.5", FM_BUS_REPLY_RESCAN="0.2",
+                   FM_BUS_INBOX="/usr/bin/true")
+        env.update(extra)
+        return env
+
+    def mate_op(self, *argv, stdin=b"", **env):
+        return subprocess.run([sys.executable, self.BUS, "mate-op", "--home", self.client, *argv],
+                              input=stdin, capture_output=True, timeout=60, env=self.client_env(**env))
+
+    def test_mate_op_relays_output_and_exit_code_and_maps_refusals(self):
+        self.mate("web")
+        self.start()
+        self.stub_set("stub.rc", "7")
+        r = self.mate_op("--op", "steer", "--mate", "web", "--id", "s-1", stdin=b"hi\n")
+        self.assertEqual(7, r.returncode, r.stderr)
+        self.assertEqual(b"out:fm-remote-secondmate-control.sh send-stdin web\n", r.stdout)
+        self.assertEqual(b"err:3\n", r.stderr)
+        r = self.mate_op("--op", "update-code", "--mate", "web", "--", "--commit", "b" * 40, "--ask-bundle")
+        self.assertEqual(["--commit", "b" * 40, "--ask-bundle"], self.runs()[-1]["argv"][3:])
+        r = self.mate_op("--op", "retire", "--mate", "web")
+        self.assertEqual(254, r.returncode)
+        self.assertIn(b"bosun refused: op disabled: retire; enable it in the bosun config", r.stderr)
+        r = self.mate_op("--op", "state", "--mate", "web")
+        r2 = self.mate_op("--op", "state", "--mate", "web")
+        self.assertEqual(2, len([x for x in self.runs() if x.get("argv", [""])[1:2] == ["state"]]))
+        self.stop()
+        r = self.mate_op("--op", "state", "--mate", "web")
+        self.assertEqual(255, r.returncode)
+        self.assertIn(b"bosun unreachable", r.stderr)
+
+    def test_the_listener_mirrors_a_mate_reply_file_into_its_spool(self):
+        web = self.mate("web")
+        log = os.path.join(web, "state", "parent-replies.status")
+        os.makedirs(os.path.dirname(log))
+        with open(log, "wb") as fh:
+            fh.write(b"one\ntwo\n")
+        self.start(FM_BUS_KEEPALIVE="1")
+        folder = os.path.join(self.client, "state", "fmbus", "replies", "web")
+        os.makedirs(folder)
+        os.makedirs(os.path.join(self.client, "state", "fmbus", "replies", ".hidden"))
+        listener = subprocess.Popen([sys.executable, self.BUS, "listen", "--home", self.client],
+                                    stderr=subprocess.DEVNULL, env=self.client_env())
+        self.addCleanup(lambda: (listener.poll() is None and listener.kill(), listener.wait()))
+        spool = os.path.join(folder, "state", "parent-replies.status")
+
+        def spool_is(data):
+            try:
+                with open(spool, "rb") as fh:
+                    return fh.read() == data
+            except FileNotFoundError:
+                return False
+
+        wait_for(lambda: spool_is(b"one\ntwo\n"), what="the first lines in the spool")
+        with open(log, "ab") as fh:
+            fh.write(b"three\n")
+        wait_for(lambda: spool_is(b"one\ntwo\nthree\n"), what="a new line in the spool")
+        caught = os.path.join(folder, "caught-up")
+        wait_for(lambda: os.path.exists(caught) and open(caught).read().split()[0] == "14", what="caught-up")
+        offset, epoch = open(caught).read().split()
+        self.assertLessEqual(abs(int(epoch) - time.time()), 5)
+        self.assertFalse(os.path.exists(os.path.join(self.client, "state", "fmbus", "replies", ".hidden", "state")))
+        with open(log, "wb") as fh:
+            fh.write(b"ONE\ntwo\nthree\nfour\n")
+        brk = os.path.join(folder, "break")
+        wait_for(lambda: os.path.exists(brk), what="the break marker")
+        self.assertEqual("prefix-changed\n", open(brk).read())
+        self.assertTrue(spool_is(b"one\ntwo\nthree\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

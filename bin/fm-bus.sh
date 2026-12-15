@@ -26,6 +26,9 @@
 #   fm-bus.sh open-tasks
 #   fm-bus.sh get <key>
 #   fm-bus.sh run serve|listen           (foreground daemon entry for a supervisor)
+#   fm-bus.sh mate-op --op <name> [--mate <id>] [--id <request-id>] [-- <arg>...]
+#                                        (tailscale client: one Bosun op, stdin is its input;
+#                                         bin/mate-transports/https-sse.sh is the caller)
 #   fm-bus.sh ensure-agent               (macOS client: load the launchd agent if missing)
 #
 # limits: --ack-limit-minutes N, --silence-limit-minutes N,
@@ -854,6 +857,11 @@ case "$cmd" in
   status) cmd_status "$@" ;;
   certs) cmd_certs "$@" ;;
   op) cmd_op ;;
+  mate-op)
+    need_conf
+    [ "$TRANSPORT" = tailscale ] || die 3 "mate-op needs transport=tailscale"
+    py mate-op "$@"
+    ;;
   run) cmd_run "$@" ;;
   ensure-agent) cmd_ensure_agent ;;
   get) cmd_get "$@" ;;

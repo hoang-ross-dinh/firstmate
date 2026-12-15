@@ -65,10 +65,16 @@ test_reply_stream() {
   pass "the reply stream sends whole lines, caught-up and break events, and refuses other mates"
 }
 
+test_laptop_client() {
+  run_cases ClientCase
+  pass "the bus client relays an op and its exit code, maps refusals to 254 and loss to 255, and mirrors reply files"
+}
+
 fm_test_run \
   test_ports_and_defaults \
   test_refusals \
   test_ops_and_replay \
   test_provision \
   test_disconnect_and_restart \
-  test_reply_stream
+  test_reply_stream \
+  test_laptop_client

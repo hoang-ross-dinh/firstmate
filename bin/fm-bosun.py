@@ -636,7 +636,9 @@ class BosunHandler(ts.Handler):
             with server.inflight_lock:
                 server.inflight -= 1
         out, err = box.get("out", (b"", b""))
-        return proc.returncode, out, err
+        # A signal death reads as the shell would report it, never as a negative code.
+        rc = proc.returncode if proc.returncode >= 0 else 128 - proc.returncode
+        return rc, out, err
 
     # --- GET /replies -----------------------------------------------------
 
