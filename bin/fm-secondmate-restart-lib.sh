@@ -20,7 +20,7 @@
 # Placement is resolved from the same remote_host= signal bin/fm-send.sh routes
 # on, and it changes only the transport: the restart itself is bin/fm-control.sh
 # <id> relaunch either way, run here for a local mate and run on the host over
-# bin/fm-on.sh for a remote one.
+# bin/fm-mate.sh for a remote one.
 
 _FM_SECONDMATE_RESTART_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=bin/fm-backend.sh disable=SC1091

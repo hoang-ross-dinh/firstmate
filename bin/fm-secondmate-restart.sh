@@ -45,7 +45,7 @@
 # with bin/fm-control.sh <id> relaunch, which republishes this home's own
 # metadata directly; a remote mate is restarted with
 # bin/fm-remote-secondmate-relaunch.sh, which runs that same command on its
-# host over bin/fm-on.sh and then republishes this primary's own route
+# host over bin/fm-mate.sh and then republishes this primary's own route
 # metadata from the identity the host confirmed, since the host-local verb can
 # only rewrite its own endpoint record. The restart decision, the profile, the
 # request text, the bound, the failure vocabulary, and this report are all

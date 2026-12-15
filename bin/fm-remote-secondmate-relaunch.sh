@@ -12,7 +12,7 @@
 # used to run, not the one it runs now.
 #
 # This wrapper is the missing other half. It runs the host-local relaunch
-# through bin/fm-on.sh exactly as secondmate-provisioning documents, then reads
+# through bin/fm-mate.sh (the relaunch verb) as secondmate-provisioning documents, then reads
 # the confirmed harness, model, and effort back out of the endpoint's own
 # route report - the same read-back-from-the-endpoint shape bin/fm-spawn.sh
 # already uses when it first records a remote route - and republishes this
@@ -46,7 +46,7 @@ REMOTE_HOST=$(fm_meta_get "$META" remote_host)
 [ -n "$REMOTE_HOST" ] \
   || die "task $ID is not a remotely placed secondmate; use bin/fm-control.sh $ID relaunch instead"
 
-RELAUNCH_OUT=$("$SCRIPT_DIR/fm-on.sh" "$ID" fm-remote-secondmate-control.sh \
+RELAUNCH_OUT=$("$SCRIPT_DIR/fm-mate.sh" \
   relaunch "$ID" "$HARNESS" "$MODEL" "$EFFORT" </dev/null 2>&1) || {
   rc=$?
   printf '%s\n' "$RELAUNCH_OUT" >&2
