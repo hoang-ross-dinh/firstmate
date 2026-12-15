@@ -239,6 +239,13 @@
 # sets it so its strict check and its publish share one backlog read.
 # FM_RECAP_LIST_LIMIT (tests only) replaces the first listing limit of 1000. A
 # listing that still reports `count: N of M total` is read again at M.
+#
+# A second mate on the https-sse route has its backlog read through
+# `fm-mate.sh fetch-file <id> data/backlog.md 1048576` into the read-only copy
+# state/remote-backlog/<id>/data/backlog.md, and its tasks keep the <id>:<task> keys.
+# When the fetch fails, the last copy is read with the warning "backlog from <time>".
+# With no copy, and for an ssh mate, the warning is "its backlog is not readable
+# from here". FM_RECAP_MATE (tests only) replaces bin/fm-mate.sh.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -420,8 +427,27 @@ collect() {
   printf '%s\n' "$out"
 }
 
+# Copy an https-sse mate's backlog into state/remote-backlog/<id>, the home that
+# collect_home then reads. The copy is read-only: nothing is written back to the box.
+# Print nothing after a fresh fetch, and the board warning "backlog from <time>" when
+# the fetch failed and the last copy is used. Fail when no copy exists.
+mirror_remote_backlog() {  # <id>
+  local dir="${FM_STATE_OVERRIDE:-$FM_HOME/state}/remote-backlog/$1" tmp
+  mkdir -p "$dir/data" || return 1
+  tmp=$(mktemp "$dir/data/.backlog.md.XXXXXX") || return 1
+  if FM_HOME="$FM_HOME" "${FM_RECAP_MATE:-$SCRIPT_DIR/fm-mate.sh}" --budget 60 \
+      fetch-file "$1" data/backlog.md 1048576 < /dev/null > "$tmp" 2>/dev/null \
+    && mv -f "$tmp" "$dir/data/backlog.md"; then
+    date -u +%Y-%m-%dT%H:%MZ > "$dir/fetched-at"
+    return 0
+  fi
+  rm -f -- "$tmp"
+  [ -f "$dir/data/backlog.md" ] || return 1
+  printf 'backlog from %s\n' "$(cat "$dir/fetched-at" 2>/dev/null || echo 'an unknown time')"
+}
+
 collect_fresh() {
-  local snapshot prs warnings tasks='[]' rows line today
+  local snapshot prs warnings tasks='[]' rows line today home stale
   if [ -n "${FM_RECAP_COLLECT_FILE:-}" ]; then
     jq -c . "$FM_RECAP_COLLECT_FILE" || fail "cannot read the collect file"
     return 0
@@ -442,12 +468,19 @@ collect_fresh() {
     while IFS= read -r line; do
       case "$line" in '- '*) ;; *) continue ;; esac
       secondmate_registry_parse_line "$line" || continue
-      if [ "$SECONDMATE_REGISTRY_REMOTE" = 1 ] || [ ! -d "$SECONDMATE_REGISTRY_HOME" ]; then
+      home=$SECONDMATE_REGISTRY_HOME
+      stale=
+      if [ "$SECONDMATE_REGISTRY_REMOTE" = 1 ] && [ "$SECONDMATE_REGISTRY_TRANSPORT" = https-sse ] \
+        && stale=$(mirror_remote_backlog "$SECONDMATE_REGISTRY_ID"); then
+        home="${FM_STATE_OVERRIDE:-$FM_HOME/state}/remote-backlog/$SECONDMATE_REGISTRY_ID"
+        [ -z "$stale" ] || warnings=$(jq -c --arg id "$SECONDMATE_REGISTRY_ID" --arg reason "$stale" \
+          '. + [{id: ("(" + $id + ")"), title: ("secondmate " + $id), reason: $reason}]' <<< "$warnings")
+      elif [ "$SECONDMATE_REGISTRY_REMOTE" = 1 ] || [ ! -d "$home" ]; then
         warnings=$(jq -c --arg id "$SECONDMATE_REGISTRY_ID" \
           '. + [{id: ("(" + $id + ")"), title: ("secondmate " + $id), reason: "its backlog is not readable from here"}]' <<< "$warnings")
         continue
       fi
-      if rows=$(collect_home "$SECONDMATE_REGISTRY_ID" "$SECONDMATE_REGISTRY_HOME" "$prs"); then
+      if rows=$(collect_home "$SECONDMATE_REGISTRY_ID" "$home" "$prs"); then
         tasks=$(jq -c '. + $rows' --argjson rows "$rows" <<< "$tasks")
       else
         warnings=$(jq -c --arg id "$SECONDMATE_REGISTRY_ID" \

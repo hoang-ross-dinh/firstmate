@@ -266,6 +266,86 @@ test_second_mate_queued_in_flight_and_held_tasks_show_in_open() {
   pass "queued, in-flight, held, and blocked tasks of a second mate show in Open beside main's"
 }
 
+# A fake bin/fm-mate.sh for the https-sse backlog copy: it records each call, prints
+# the file named by FAKE_MATE_BACKLOG, and exits 255 while that file is absent.
+fake_mate() {  # <home>
+  cat > "$1/fake-mate" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FM_HOME/mate-calls"
+[ -f "$FAKE_MATE_BACKLOG" ] || exit 255
+cat "$FAKE_MATE_BACKLOG"
+SH
+  chmod +x "$1/fake-mate"
+}
+
+register_remote() {  # <main-home> <id> <transport>
+  printf -- '- %s - synthetic box mate (transport: %s; host: box.example.invalid; root: /box/root; home: /box/%s; scope: synthetic; projects: r; added 2026-01-01)\n' \
+    "$2" "$3" "$2" >> "$1/data/secondmates.md"
+}
+
+# The box mate's backlog, made by tasks-axi in a scratch home and handed to the fake.
+box_backlog() {  # <home> <task-id> <title>
+  local box
+  box=$(make_backlog_home "$(basename "$1")-box")
+  (cd "$box" && tasks-axi add "$2" "$3" --repo r >/dev/null) || fail "could not create the box task"
+  printf '%s\n' "$box/data/backlog.md"
+}
+
+test_an_https_sse_mate_backlog_is_copied_and_its_tasks_keep_their_keys() {
+  local home backlog
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skipped: tasks-axi not found"; return 0; }
+  home=$(make_backlog_home sse-fresh)
+  fake_mate "$home"
+  register_remote "$home" boxmate https-sse
+  backlog=$(box_backlog "$home" box-task "Box mate task")
+  write_recap "$home" '{}'
+  publish_real "$home" FM_RECAP_MATE="$home/fake-mate" FAKE_MATE_BACKLOG="$backlog" >/dev/null || fail "publish failed"
+  [ "$(cat "$home/mate-calls")" = "--budget 60 fetch-file boxmate data/backlog.md 1048576" ] \
+    || fail "the copy did not ask for the box backlog: $(cat "$home/mate-calls")"
+  cmp -s "$backlog" "$home/state/remote-backlog/boxmate/data/backlog.md" || fail "the copy is not the box backlog"
+  tail -1 "$(log_of "$home")" | jq -e '(.tasks | index("boxmate:box-task")) != null
+    and .revisions["boxmate:box-task"].title == "Box mate task"
+    and ([.warnings[] | select(.id == "(boxmate)") | .reason | select(test("backlog"))] == [])' >/dev/null \
+    || fail "the box mate task is not on the board by its home key: $(tail -1 "$(log_of "$home")")"
+  pass "an https-sse mate's backlog is copied through fm-mate fetch-file and its tasks keep their home keys"
+}
+
+test_a_failed_fetch_reads_the_last_copy_with_its_time() {
+  local home backlog
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skipped: tasks-axi not found"; return 0; }
+  home=$(make_backlog_home sse-stale)
+  fake_mate "$home"
+  register_remote "$home" boxmate https-sse
+  backlog=$(box_backlog "$home" box-task "Box mate task")
+  write_recap "$home" '{}'
+  publish_real "$home" FM_RECAP_MATE="$home/fake-mate" FAKE_MATE_BACKLOG="$backlog" >/dev/null || fail "the first publish failed"
+  printf '2026-01-02T03:04Z\n' > "$home/state/remote-backlog/boxmate/fetched-at"
+  publish_real "$home" FM_RECAP_MATE="$home/fake-mate" FAKE_MATE_BACKLOG="$home/absent" >/dev/null || fail "the second publish failed"
+  cmp -s "$backlog" "$home/state/remote-backlog/boxmate/data/backlog.md" || fail "a failed fetch changed the copy"
+  tail -1 "$(log_of "$home")" | jq -e '(.tasks | index("boxmate:box-task")) != null
+    and ([.warnings[] | select(.id == "(boxmate)") | .reason] | index("backlog from 2026-01-02T03:04Z")) != null' >/dev/null \
+    || fail "a failed fetch did not read the last copy with its time: $(tail -1 "$(log_of "$home")")"
+  pass "a failed fetch keeps the last copy, reads it, and warns with the copy time"
+}
+
+test_a_failed_fetch_with_no_copy_and_an_ssh_mate_keep_the_unreadable_warning() {
+  local home
+  command -v tasks-axi >/dev/null 2>&1 || { pass "skipped: tasks-axi not found"; return 0; }
+  home=$(make_backlog_home sse-none)
+  fake_mate "$home"
+  register_remote "$home" boxmate https-sse
+  register_remote "$home" sshmate ssh
+  write_recap "$home" '{}'
+  publish_real "$home" FM_RECAP_MATE="$home/fake-mate" FAKE_MATE_BACKLOG="$home/absent" >/dev/null || fail "publish failed"
+  [ "$(cat "$home/mate-calls")" = "--budget 60 fetch-file boxmate data/backlog.md 1048576" ] \
+    || fail "the ssh mate was fetched, or the https-sse mate was not: $(cat "$home/mate-calls")"
+  [ ! -e "$home/state/remote-backlog/boxmate/data/backlog.md" ] || fail "a failed fetch left a copy"
+  tail -1 "$(log_of "$home")" | jq -e '[.warnings[] | select(.reason == "its backlog is not readable from here") | .id] | sort
+    == ["(boxmate)","(sshmate)"]' >/dev/null \
+    || fail "the unreadable warnings are wrong: $(tail -1 "$(log_of "$home")")"
+  pass "a failed fetch with no copy and an ssh mate keep the not-readable warning"
+}
+
 test_a_listing_that_hits_the_limit_is_read_again_in_full() {
   local home i
   command -v tasks-axi >/dev/null 2>&1 || { pass "skipped: tasks-axi not found"; return 0; }
@@ -3394,6 +3474,9 @@ fm_test_run \
   test_the_real_collection_keys_a_task_by_its_bare_id_and_reads_its_quoted_title \
   test_a_backlog_task_without_a_recap_line_shows_in_open_without_a_recap_badge \
   test_second_mate_queued_in_flight_and_held_tasks_show_in_open \
+  test_an_https_sse_mate_backlog_is_copied_and_its_tasks_keep_their_keys \
+  test_a_failed_fetch_reads_the_last_copy_with_its_time \
+  test_a_failed_fetch_with_no_copy_and_an_ssh_mate_keep_the_unreadable_warning \
   test_a_listing_that_hits_the_limit_is_read_again_in_full \
   test_a_title_or_body_with_commas_quotes_or_newlines_is_collected_whole \
   test_a_cut_task_whose_show_call_fails_keeps_its_row_from_the_listing \
