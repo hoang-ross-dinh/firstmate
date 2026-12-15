@@ -372,6 +372,8 @@ collect_home() {  # <home-name> <home-dir> <snapshot-prs-json>
   rows=$(printf '%s\n' "$listing" | parse_listing) || return 1
   # The show calls only read, so they run side by side; each one is a process start.
   tmp=$(mktemp -d) || return 1
+  # The sh -c body is single-quoted on purpose: $0, $1 and FM_RECAP_SHOW_DIR expand in the child.
+  # shellcheck disable=SC2016
   jq -r --arg re "$CUT_MARKER" '.[] | select(any(.[]; type == "string" and test($re))) | .id
     | select(test("^[A-Za-z0-9._-]+$"))' <<< "$rows" \
     | tr '\n' '\0' \
@@ -1005,8 +1007,9 @@ command_restore() {
   mkdir -p "$(dirname "$recap")"
   # Same directory as the target so the rename is atomic and a crash leaves no half file.
   tmp=$(mktemp "$(dirname "$recap")/.$(basename "$recap").XXXXXX") || { rm -rf -- "$work"; fail "cannot stage $recap"; }
-  cp -- "$work/recap.json" "$tmp" && mv -f -- "$tmp" "$recap" \
-    || { rm -f -- "$tmp"; rm -rf -- "$work"; fail "cannot write $recap"; }
+  if ! { cp -- "$work/recap.json" "$tmp" && mv -f -- "$tmp" "$recap"; }; then
+    rm -f -- "$tmp"; rm -rf -- "$work"; fail "cannot write $recap"
+  fi
   count=$(jq '.tasks | length' "$recap")
   seq=$(jq 'last | .seq' "$work/entries.json")
   rm -rf -- "$work"

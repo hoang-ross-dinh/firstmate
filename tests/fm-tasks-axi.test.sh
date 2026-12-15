@@ -419,7 +419,7 @@ test_strict_add_in_a_mate_home() {
   assert_grep "mate-a" "$dir/mate/data/backlog.md" "the row must land in the mate's backlog"
   assert_equals "$TEXT_P" "$(jq -r '.tasks["mate1:mate-a"].problem' "$dir/home/data/recap.json")" \
     "the entry must land in the parent's recap file under <mate>:<id>"
-  assert_equals "" "$(ls "$dir/mate/data" | grep '^recap' || true)" "the mate must not grow its own recap file"
+  assert_absent "$dir/mate/data/recap.json" "the mate must not grow its own recap file"
 
   rm "$dir/mate/data/backlog.md"; empty_backlog "$dir/mate/data/backlog.md"
   make_mate "$dir" remote

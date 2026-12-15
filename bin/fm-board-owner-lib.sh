@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034 # The FM_BOARD_* values are output globals read by sourcing callers.
 # fm-board-owner-lib.sh - which recap file and item key hold a task's board entry.
 #
 # Sourced by bin/fm-tasks-axi.sh (add) and bin/fm-captain-hold.sh (hold), which
