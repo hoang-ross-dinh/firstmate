@@ -195,7 +195,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     emit 'placement=remote'
     emit "host=$host"
     emit "home=$home"
-    run_step "$SCRIPT_DIR/fm-on.sh" "$id" "$BUDGET_CMD" report || rc=$?
+    run_step "$SCRIPT_DIR/fm-mate.sh" stow-report "$id" || rc=$?
   else
     emit 'placement=local'
     if ! validate_secondmate_home "$id" "$home"; then
