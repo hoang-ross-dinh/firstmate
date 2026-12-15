@@ -12,7 +12,7 @@
 #   state/x-context/            the private full request context (fm-x-lib.sh).
 #   bin/fm-x-reply.sh           posting to the relay, thread splitting, dry run.
 #   bin/fm-public-followup-lib.sh  the activation gate and private transport.
-#   bin/fm-on.sh                the SSH route to a REMOTE secondmate home, whose
+#   bin/fm-mate.sh              the route to a REMOTE secondmate home, whose
 #                               state no local path can reach.
 #   bin/fm-public-followup-collect.sh  reading and retiring the typed terminal
 #                               results staged in a remote work home.
@@ -640,9 +640,9 @@ collect_remote_staged_events() {
       || die "jq is required to collect a terminal result from a remote work home" 1
 
     collect_rc=0
-    payload=$("$FM_ROOT/bin/fm-on.sh" "$sid" fm-public-followup-collect.sh drain "$id") \
+    payload=$("$FM_ROOT/bin/fm-mate.sh" followup "$sid" drain "$id") \
       || collect_rc=$?
-    # fm-on.sh returns ssh's status unchanged, so 255 is the established
+    # fm-mate.sh (ssh adapter) returns ssh's status unchanged, so 255 is the established
     # "delivered but completion unknown" status this codebase reconciles rather
     # than reads as done or refused.
     if [ "$collect_rc" -eq 255 ]; then
@@ -682,7 +682,7 @@ collect_remote_staged_events() {
       # the event durably, and a retained copy is only ever collected again and
       # dropped as a duplicate.
       dropped=0
-      "$FM_ROOT/bin/fm-on.sh" "$sid" fm-public-followup-collect.sh drop "$id" "$event_id" \
+      "$FM_ROOT/bin/fm-mate.sh" followup "$sid" drop "$id" "$event_id" \
         >/dev/null 2>&1 || dropped=$?
       [ "$dropped" -eq 0 ] \
         || printf 'collected %s: the copy staged on %s could not be retired and will be collected again\n' \
@@ -1013,7 +1013,7 @@ public_followup_route_is_remote() {
 # when the target has no link, so a reconciling retry is safe.
 clear_public_followup_link_remote() {
   local id=$1 work_id=$2 request_id=$3 rc=0
-  "$FM_ROOT/bin/fm-on.sh" "$id" fm-x-followup.sh --clear "$work_id" \
+  "$FM_ROOT/bin/fm-mate.sh" followup "$id" clear "$work_id" \
     --expect-request "$request_id" </dev/null >/dev/null || rc=$?
   [ "$rc" -ne 255 ] || return 255
   [ "$rc" -eq 0 ] || return 1
