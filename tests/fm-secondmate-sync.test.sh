@@ -1429,6 +1429,145 @@ test_remote_launch_does_not_retarget_host_copy() {
   pass "R9 a remote launch leaves the home on the parent's commit while an ordinary spawn follows its own checkout"
 }
 
+# --- bundle forms: the parent sends the commit when the host cannot reach it ---
+# The https-sse route cannot assume the host reaches the parent's commit through
+# origin, so --ask-bundle answers which commits the host holds, and
+# --bundle-stdin installs a thin bundle the parent built against them.
+
+# remote_ctl <w> <id> <stdin-file> <args...>: the real host-local leg with stdin.
+REMOTE_CTL_OUT=""
+REMOTE_CTL_RC=0
+remote_ctl() {
+  local w=$1 id=$2 input=$3
+  shift 3
+  REMOTE_CTL_RC=0
+  REMOTE_CTL_OUT=$(FM_HOME="$w/$id" FM_ROOT_OVERRIDE="$w/coderoot" \
+    "$ROOT/bin/fm-remote-secondmate-control.sh" "$@" < "$input" 2>&1) || REMOTE_CTL_RC=$?
+}
+
+# make_bundle <w> <commit> <out> <have...>: a bundle of <commit> against <have>,
+# named refs/fm-bundle/<commit> as the parent's adapter names it.
+make_bundle() {
+  local w=$1 commit=$2 out=$3 tmp
+  shift 3
+  tmp="$w/bundle-src-$commit"
+  git init -q --bare "$tmp"
+  printf '%s/objects\n' "$w/main/.git" > "$tmp/objects/info/alternates"
+  git -C "$tmp" update-ref "refs/fm-bundle/$commit" "$commit"
+  git -C "$tmp" bundle create -q "$out" "refs/fm-bundle/$commit" --not "$@" 2>/dev/null
+}
+
+test_remote_sync_ask_bundle_reports_haves_without_origin() {
+  local w c1 c2
+  w=$(new_remote_world bundle-ask)
+  c1=$(head_of "$w/main")
+  add_remote_home "$w" sm "$w/forge.git" "$c1"
+  bump_primary "$w" instr
+  c2=$(head_of "$w/main")
+  # The forge has the commit, which proves the ask form never reaches for origin.
+  git -C "$w/main" push -q origin main
+
+  remote_ctl "$w" sm /dev/null sync sm "$c2" --ask-bundle
+
+  [ "$REMOTE_CTL_RC" -eq 69 ] || fail "ask-bundle for a missing commit exited $REMOTE_CTL_RC, not 69: $REMOTE_CTL_OUT"
+  assert_contains "$REMOTE_CTL_OUT" "have: $c1 $c1" "ask-bundle did not name the host's code root and home commits"
+  [ "$(head_of "$w/sm")" = "$c1" ] || fail "ask-bundle moved the home"
+  git -C "$w/sm" cat-file -e "$c2^{commit}" 2>/dev/null && fail "ask-bundle fetched the commit from origin"
+
+  git -C "$w/coderoot" fetch -q --no-tags "$w/main" "$c2"
+  remote_ctl "$w" sm /dev/null sync sm "$c2" --ask-bundle
+  [ "$REMOTE_CTL_RC" -eq 0 ] || fail "ask-bundle with the commit on the host copy failed: $REMOTE_CTL_OUT"
+  assert_contains "$REMOTE_CTL_OUT" "synced: $c2" "ask-bundle did not sync a commit the host copy holds"
+  pass "B1 ask-bundle names the host's commits and exits 69 instead of fetching from origin"
+}
+
+test_remote_sync_installs_a_thin_bundle() {
+  local w c1 c2 old coderoot_before
+  w=$(new_remote_world bundle-install)
+  c1=$(head_of "$w/main")
+  add_remote_home "$w" sm "$w/forge.git" "$c1"
+  # A ref older than 7 days is removed by the next bundle sync.
+  old=$(GIT_COMMITTER_DATE='2000-01-01T00:00:00Z' git -C "$w/coderoot" commit-tree -p "$c1" -m old "$c1^{tree}")
+  git -C "$w/coderoot" update-ref "refs/fm-bundle/$old" "$old"
+  bump_primary "$w" instr
+  c2=$(head_of "$w/main")
+  coderoot_before=$(head_of "$w/coderoot")
+  make_bundle "$w" "$c2" "$w/c2.bundle" "$c1"
+
+  remote_ctl "$w" sm "$w/c2.bundle" sync sm "$c2" --bundle-stdin
+
+  [ "$REMOTE_CTL_RC" -eq 0 ] || fail "a thin bundle did not sync: $REMOTE_CTL_OUT"
+  assert_contains "$REMOTE_CTL_OUT" "synced: $c2" "the bundle sync did not report the commit"
+  [ "$(head_of "$w/sm")" = "$c2" ] || fail "the home did not advance to the bundled commit"
+  [ "$(head_of "$w/coderoot")" = "$coderoot_before" ] || fail "the bundle sync moved the host copy's branch"
+  [ "$(git -C "$w/coderoot" rev-parse "refs/fm-bundle/$c2")" = "$c2" ] \
+    || fail "the bundle was not fetched into refs/fm-bundle/<commit>"
+  git -C "$w/coderoot" rev-parse --verify --quiet "refs/fm-bundle/$old" >/dev/null \
+    && fail "a bundle ref older than 7 days was kept"
+  pass "B2 a thin bundle lands in refs/fm-bundle only, syncs the home, and prunes old bundle refs"
+}
+
+test_remote_sync_refuses_a_damaged_bundle() {
+  local w c1 c2
+  w=$(new_remote_world bundle-damaged)
+  c1=$(head_of "$w/main")
+  add_remote_home "$w" sm "$w/forge.git" "$c1"
+  bump_primary "$w" instr
+  c2=$(head_of "$w/main")
+  bump_primary "$w" bin
+  # A bundle whose prerequisite the host lacks fails verification.
+  make_bundle "$w" "$(head_of "$w/main")" "$w/c3.bundle" "$c2"
+
+  remote_ctl "$w" sm "$w/c3.bundle" sync sm "$(head_of "$w/main")" --bundle-stdin
+
+  [ "$REMOTE_CTL_RC" -ne 0 ] || fail "a bundle with a missing prerequisite was accepted"
+  assert_contains "$REMOTE_CTL_OUT" "code bundle failed verification" "the refusal did not name the verification"
+  [ "$(head_of "$w/sm")" = "$c1" ] || fail "a damaged bundle moved the home"
+  [ -z "$(git -C "$w/coderoot" for-each-ref refs/fm-bundle/)" ] || fail "a damaged bundle wrote a ref"
+  printf 'not a bundle\n' > "$w/junk.bundle"
+  remote_ctl "$w" sm "$w/junk.bundle" sync sm "$c2" --bundle-stdin
+  [ "$REMOTE_CTL_RC" -ne 0 ] || fail "a damaged bundle file was accepted"
+  [ "$(head_of "$w/sm")" = "$c1" ] || fail "a damaged bundle file moved the home"
+  pass "B3 a bundle that fails verification fetches nothing and leaves the home on its code"
+}
+
+test_remote_update_installs_the_parent_commit() {
+  local w c1 c2 c3
+  w=$(new_remote_world bundle-update)
+  c1=$(head_of "$w/main")
+  add_remote_home "$w" sm "$w/forge.git" "$c1"
+  bump_primary "$w" instr
+  c2=$(head_of "$w/main")
+
+  remote_ctl "$w" sm /dev/null update sm --commit "$c2" --ask-bundle
+  [ "$REMOTE_CTL_RC" -eq 69 ] || fail "update ask-bundle for a missing commit exited $REMOTE_CTL_RC: $REMOTE_CTL_OUT"
+  assert_contains "$REMOTE_CTL_OUT" "have: $c1 $c1" "update ask-bundle did not name the host's commits"
+
+  make_bundle "$w" "$c2" "$w/c2.bundle" "$c1"
+  remote_ctl "$w" sm "$w/c2.bundle" update sm --commit "$c2" --bundle-stdin
+  [ "$REMOTE_CTL_RC" -eq 0 ] || fail "update with a bundle failed: $REMOTE_CTL_OUT"
+  assert_contains "$REMOTE_CTL_OUT" "synced: $c2" "update did not sync the home to the commit"
+  [ "$(head_of "$w/coderoot")" = "$c2" ] || fail "update did not fast-forward the host copy's branch"
+  [ "$(git -C "$w/coderoot" symbolic-ref --short HEAD)" = main ] || fail "update detached the host copy"
+
+  bump_primary "$w" bin
+  c3=$(head_of "$w/main")
+  git -C "$w/coderoot" fetch -q --no-tags "$w/main" "$c3"
+  printf 'local edit\n' >> "$w/coderoot/README.md"
+  remote_ctl "$w" sm /dev/null update sm --commit "$c3"
+  [ "$REMOTE_CTL_RC" -ne 0 ] || fail "update moved a dirty host copy"
+  assert_contains "$REMOTE_CTL_OUT" "dirty working tree" "the dirty refusal did not say why"
+  [ "$(head_of "$w/coderoot")" = "$c2" ] || fail "a refused update moved the host copy"
+  git -C "$w/coderoot" checkout -q -- README.md
+
+  git -C "$w/coderoot" commit -q --allow-empty -m host-only
+  remote_ctl "$w" sm /dev/null update sm --commit "$c3"
+  [ "$REMOTE_CTL_RC" -ne 0 ] || fail "update made a non-fast-forward move"
+  assert_contains "$REMOTE_CTL_OUT" "diverged" "the non-fast-forward refusal did not say why"
+  pass "B4 update --commit fast-forwards the host copy to the parent's commit and refuses a dirty or diverged copy"
+}
+
+
 test_ff_updated
 test_ff_current
 test_ff_dirty
@@ -1462,5 +1601,9 @@ test_bootstrap_syncs_remote_home_to_primary_commit
 test_bootstrap_reports_outdated_host_actionably
 test_bootstrap_nudges_remote_home_only_when_owed
 test_remote_launch_does_not_retarget_host_copy
+test_remote_sync_ask_bundle_reports_haves_without_origin
+test_remote_sync_installs_a_thin_bundle
+test_remote_sync_refuses_a_damaged_bundle
+test_remote_update_installs_the_parent_commit
 
 echo "# all fm-secondmate-sync tests passed"

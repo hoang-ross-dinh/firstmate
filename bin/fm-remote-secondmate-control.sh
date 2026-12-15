@@ -12,8 +12,8 @@
 #   fm-remote-secondmate-control.sh key <id> <key>
 #   fm-remote-secondmate-control.sh capture <id> [lines]
 #   fm-remote-secondmate-control.sh observe <id>
-#   fm-remote-secondmate-control.sh sync <id> [<parent-commit>]
-#   fm-remote-secondmate-control.sh update <id>
+#   fm-remote-secondmate-control.sh sync <id> [<parent-commit> [--ask-bundle|--bundle-stdin]]
+#   fm-remote-secondmate-control.sh update <id> [--commit <commit> [--ask-bundle|--bundle-stdin]]
 #   fm-remote-secondmate-control.sh retire <id> [--force]
 #
 # Remote placement ends here, but the second-mate agent runs only on a session
@@ -36,6 +36,19 @@
 # code root from origin. Because this home is a standalone clone, the target
 # commit is imported here first and the fast-forward itself is the shared one in
 # bin/fm-ff-lib.sh, so the clean, ancestry, and branch guards have a single owner.
+#
+# The bundle forms serve a parent whose route cannot assume this host reaches
+# the parent's commit through origin (the https-sse route, bin/fm-bosun.py).
+# --ask-bundle never fetches from origin: when neither this home nor this
+# host's Firstmate copy holds the commit, it prints `have: <code-root-HEAD>
+# <home-HEAD>` and exits 69, so the parent can build a thin git bundle.
+# --bundle-stdin reads that bundle, verifies it against this host's Firstmate
+# copy, and fetches only refs/fm-bundle/<commit> there, never moving a branch.
+# Refs under refs/fm-bundle/ whose commit is older than 7 days are removed.
+# update --commit installs that one commit on this host's Firstmate copy by a
+# guarded fast-forward (bin/fm-ff-lib.sh ff_target) instead of fm-update.sh's
+# origin path, then syncs the home to it. Without the bundle flags, a missing
+# commit is fetched from origin as before.
 # A private parent-route state directory stores only the remote secondmate
 # agent's endpoint record; the home's own
 # state/*.meta remains reserved for workers the secondmate supervises.
@@ -498,16 +511,81 @@ import_home_commit() { # <home> <commit>
   return 1
 }
 
+# Exit status for "the commit is not here; send a bundle". It is outside every
+# status the host scripts and fm-mate.sh use (bin/fm-mate.sh header).
+BUNDLE_WANTED_STATUS=69
+BUNDLE_REF_PREFIX=refs/fm-bundle
+BUNDLE_REF_MAX_AGE=$((7 * 24 * 3600))
+
+validate_commit() { # <commit>
+  case "$1" in *[!0-9a-f]*|'') die "sync target must be a full 40-character commit id" ;; esac
+  [ "${#1}" -eq 40 ] || die "sync target must be a full 40-character commit id"
+}
+
+# Tell the parent which commits this host already holds, so its bundle can be thin.
+answer_bundle_wanted() {
+  local root_head home_head
+  root_head=$(git -C "$FM_ROOT" rev-parse --verify --quiet HEAD 2>/dev/null) || root_head=-
+  home_head=$(git -C "$TARGET_HOME" rev-parse --verify --quiet HEAD 2>/dev/null) || home_head=-
+  printf 'have: %s %s\n' "$root_head" "$home_head"
+  exit "$BUNDLE_WANTED_STATUS"
+}
+
+# Fetch the bundle on stdin into refs/fm-bundle/<commit> of this host's Firstmate
+# copy. A bundle that fails verification fetches nothing, so the home keeps its code.
+import_bundle_stdin() { # <commit>
+  local commit=$1 git_dir bundle out got
+  git_dir=$(git -C "$FM_ROOT" rev-parse --absolute-git-dir 2>/dev/null) \
+    || die "remote code root is not a git repository"
+  bundle=$(mktemp "$git_dir/fm-bundle.XXXXXX") || die "cannot stage the code bundle"
+  if ! cat > "$bundle"; then rm -f "$bundle"; die "cannot read the code bundle"; fi
+  if ! out=$(git -C "$FM_ROOT" bundle verify "$bundle" 2>&1); then
+    rm -f "$bundle"
+    die "code bundle failed verification: $(printf '%s\n' "$out" | grep -v '^$' | tail -1)"
+  fi
+  if ! out=$(git -C "$FM_ROOT" fetch --quiet --no-tags -- "$bundle" \
+    "$BUNDLE_REF_PREFIX/$commit:$BUNDLE_REF_PREFIX/$commit" 2>&1); then
+    rm -f "$bundle"
+    die "code bundle fetch failed: $(printf '%s\n' "$out" | head -1)"
+  fi
+  rm -f "$bundle"
+  got=$(git -C "$FM_ROOT" rev-parse --verify --quiet "$BUNDLE_REF_PREFIX/$commit^{commit}" 2>/dev/null) || got=
+  if [ "$got" != "$commit" ]; then
+    git -C "$FM_ROOT" update-ref -d "$BUNDLE_REF_PREFIX/$commit" 2>/dev/null || true
+    die "code bundle did not carry commit $commit"
+  fi
+  prune_bundle_refs "$commit"
+}
+
+# The ref only keeps the objects reachable until the home has them, so its age is
+# the commit's own date; the ref just written is always kept.
+prune_bundle_refs() { # <keep-commit>
+  local keep=$1 now ref when
+  now=$(date +%s)
+  git -C "$FM_ROOT" for-each-ref --format='%(refname) %(committerdate:unix)' "$BUNDLE_REF_PREFIX/" 2>/dev/null \
+    | while read -r ref when; do
+        [ "$ref" != "$BUNDLE_REF_PREFIX/$keep" ] || continue
+        [ $((now - when)) -gt "$BUNDLE_REF_MAX_AGE" ] || continue
+        git -C "$FM_ROOT" update-ref -d "$ref" 2>/dev/null || true
+      done
+}
+
 cmd_sync() {
-  local id=$1 commit report out
+  local id=$1 commit mode=${3:-} report out
   validate_id "$id"
   validate_home "$id"
+  case "$mode" in ''|--ask-bundle|--bundle-stdin) ;; *) usage ;; esac
   if [ "$#" -ge 2 ]; then
     commit=$2
-    case "$commit" in *[!0-9a-f]*) die "sync target must be a full 40-character commit id" ;; esac
-    [ "${#commit}" -eq 40 ] || die "sync target must be a full 40-character commit id"
+    validate_commit "$commit"
   else
     commit=$(git -C "$FM_ROOT" rev-parse HEAD 2>/dev/null) || die "remote code root HEAD is unreadable"
+  fi
+  [ "$mode" != --bundle-stdin ] || import_bundle_stdin "$commit"
+  if [ "$mode" = --ask-bundle ] \
+    && ! git -C "$TARGET_HOME" cat-file -e "$commit^{commit}" 2>/dev/null \
+    && ! git -C "$FM_ROOT" cat-file -e "$commit^{commit}" 2>/dev/null; then
+    answer_bundle_wanted
   fi
   import_home_commit "$TARGET_HOME" "$commit" \
     || die "remote home could not import $commit from this host's Firstmate copy or the home's origin; run /updatefirstmate to refresh this host's copy, or push that commit first"
@@ -528,10 +606,39 @@ cmd_sync() {
   esac
 }
 
+# Install the parent's <commit> on this host's Firstmate copy: the same clean,
+# branch, and ancestry guards as every other fast-forward, and never a merge.
+update_root_to_commit() { # <commit> <mode>
+  local commit=$1 mode=$2 report out
+  [ "$mode" != --bundle-stdin ] || import_bundle_stdin "$commit"
+  if ! git -C "$FM_ROOT" cat-file -e "$commit^{commit}" 2>/dev/null; then
+    [ "$mode" != --ask-bundle ] || answer_bundle_wanted
+    git -C "$FM_ROOT" fetch --quiet --no-tags -- origin "$commit:$BUNDLE_REF_PREFIX/$commit" 2>/dev/null \
+      || die "remote code root could not import $commit from its origin; push that commit first"
+  fi
+  # ff_target publishes its verdict in FF_STATUS, so it must run in THIS shell.
+  report=$(mktemp "${TMPDIR:-/tmp}/fm-remote-update.XXXXXX") || die "cannot stage the update report"
+  ff_target "$FM_ROOT" "remote code root" "$commit" no > "$report" 2>&1
+  out=$(cat "$report")
+  rm -f "$report"
+  case "$FF_STATUS" in
+    updated|current) ;;
+    *) die "remote code root update refused: ${out#remote code root: skipped: }" ;;
+  esac
+}
+
 cmd_update() {
   local id=$1 update_out root_status
   validate_id "$id"
   validate_home "$id"
+  if [ "$#" -ge 2 ]; then
+    [ "$2" = --commit ] && [ "$#" -ge 3 ] && [ "$#" -le 4 ] || usage
+    validate_commit "$3"
+    case "${4:-}" in ''|--ask-bundle|--bundle-stdin) ;; *) usage ;; esac
+    update_root_to_commit "$3" "${4:-}"
+    cmd_sync "$id"
+    return
+  fi
   if ! update_out=$(FM_HOME="$FM_ROOT" FM_ROOT_OVERRIDE="$FM_ROOT" \
     "$SCRIPT_DIR/fm-update.sh" 2>&1); then
     [ -z "$update_out" ] || printf '%s\n' "$update_out" >&2
@@ -587,8 +694,8 @@ case "${1:-}" in
   key) shift; [ "$#" -eq 2 ] || usage; cmd_key "$@" ;;
   capture) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_capture "$@" ;;
   observe) shift; [ "$#" -eq 1 ] || usage; cmd_observe "$@" ;;
-  sync) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_sync "$@" ;;
-  update) shift; [ "$#" -eq 1 ] || usage; cmd_update "$@" ;;
+  sync) shift; [ "$#" -ge 1 ] && [ "$#" -le 3 ] || usage; cmd_sync "$@" ;;
+  update) shift; [ "$#" -ge 1 ] && [ "$#" -le 4 ] || usage; cmd_update "$@" ;;
   retire) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_retire "$@" ;;
   ''|-h|--help|help) usage ;;
   *) die "unknown command: $1" ;;
