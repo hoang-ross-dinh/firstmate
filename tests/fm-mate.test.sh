@@ -16,6 +16,11 @@ mkdir -p "$HOME_DIR/data" "$FIX/bin"
 # A fixture bin with the real front door and adapters but a recording fm-on.sh.
 cp "$ROOT/bin/fm-mate.sh" "$ROOT/bin/fm-secondmate-registry-lib.sh" "$ROOT/bin/fm-timeout-lib.sh" "$FIX/bin/"
 cp -R "$ROOT/bin/mate-transports" "$FIX/bin/"
+cat > "$FIX/bin/fm-control.sh" <<'SH'
+#!/usr/bin/env bash
+{ printf 'control:'; printf ' [%s]' "$@"; printf '\n'; } > "$FAKE_ON_LOG"
+SH
+chmod +x "$FIX/bin/fm-control.sh"
 cat > "$FIX/bin/fm-on.sh" <<'SH'
 #!/usr/bin/env bash
 # Record argv one per line, then the stdin text, and exit with FAKE_ON_RC.
@@ -97,6 +102,14 @@ expect_on() {  # <expected argv line> <fm-mate args...>
   [ "$got" = "$want" ] || fail "fm-mate $*: fm-on got '$got', wanted '$want'"
 }
 
+test_local_adapter_stop_runs_the_control_plane() {
+  : > "$FAKE_ON_LOG"
+  mate stop web >/dev/null 2>&1 || fail "local stop failed"
+  [ "$(cat "$FAKE_ON_LOG")" = "control: [web] [exit]" ] \
+    || fail "local stop did not run fm-control.sh <id> exit: $(cat "$FAKE_ON_LOG")"
+  pass "local adapter: stop runs fm-control.sh <id> exit"
+}
+
 test_ssh_adapter_maps_every_verb() {
   local C=fm-remote-secondmate-control.sh
   expect_on "argv: [mac] [$C] [send-stdin] [mac]" steer mac
@@ -158,5 +171,5 @@ SH
 }
 
 fm_test_run test_parser_transport_field test_front_door_refusals \
-  test_local_adapter_unsupported_is_253 test_ssh_adapter_maps_every_verb \
+  test_local_adapter_unsupported_is_253 test_local_adapter_stop_runs_the_control_plane test_ssh_adapter_maps_every_verb \
   test_ssh_adapter_stdin_and_status test_budget_reports_124

@@ -17,7 +17,9 @@ id=$2
 shift 2
 
 case "$verb" in
-  steer|key|state|route|observe|capture|launch|relaunch|stop|retire|ready|read-replies|fetch-file|\
+  # Stop the agent and keep the home: the same control plane a local exit uses.
+  stop) exec "$SCRIPT_DIR/fm-control.sh" "$id" exit ;;
+  steer|key|state|route|observe|capture|launch|relaunch|retire|ready|read-replies|fetch-file|\
   sync-code|update-code|inherit|handoff|provision|followup|stow-report|extension-bind)
     printf 'error: verb %s is not supported on the local transport yet (mate %s)\n' "$verb" "$id" >&2
     exit 253
