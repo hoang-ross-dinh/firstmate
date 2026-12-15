@@ -1352,6 +1352,14 @@ jq --arg p "$ios_pane" \
   "$HERDR_STATE" > "$TMP_ROOT/herdr-dead.json" && mv "$TMP_ROOT/herdr-dead.json" "$HERDR_STATE"
 [ "$(remote_env "$ROOT/bin/fm-on.sh" ios fm-remote-secondmate-control.sh state ios)" = dead ] \
   || fail "the agent-free remote pane did not classify dead"
+# The stop verb reaches the host's ordinary control plane through the front door.
+# An agent that already left its pane is the idempotent already-stopped case, and
+# the pane and home stay for the relaunch below.
+REMOTE_STOP_OUT=$(remote_env "$ROOT/bin/fm-mate.sh" stop ios 2>&1) \
+  || fail "the remote stop verb failed on an already-stopped agent: $REMOTE_STOP_OUT"
+assert_contains "$REMOTE_STOP_OUT" 'already-stopped' "the remote stop verb did not run the host's control plane"
+assert_present "$REMOTE_HOME" "the remote stop verb removed the home"
+pass "the remote stop verb runs the host-local control plane and keeps the home"
 
 tabs_before=$(grep -c '^tab create' "$HERDR_LOG" || true)
 # The watcher bounds this relaunch itself: its guarded spawn runs under

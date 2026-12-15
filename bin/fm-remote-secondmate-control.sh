@@ -4,6 +4,7 @@
 # Usage:
 #   fm-remote-secondmate-control.sh launch <id> <harness> <model|-> <effort|-> {herdr|rex} [traceparent]
 #   fm-remote-secondmate-control.sh relaunch <id> <harness> <model|default|-> <effort|default|->
+#   fm-remote-secondmate-control.sh stop <id>
 #   fm-remote-secondmate-control.sh state <id>
 #   fm-remote-secondmate-control.sh route <id>
 #   fm-remote-secondmate-control.sh send <id> <message> [fire-and-forget]
@@ -69,7 +70,7 @@ REMOTE_HERDR_SESSION=
 export FM_BACKEND_REX_NO_AUTOSTART=1
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
-usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 validate_id() { case "$1" in ''|*[!A-Za-z0-9._-]*) die "invalid secondmate id: $1" ;; esac; }
 
 # Sourcing fm-wake-lib.sh through the libraries below creates "$FM_HOME/state",
@@ -372,6 +373,24 @@ cmd_relaunch() {
   print_route "$id"
 }
 
+# Stop the second-mate agent this host runs and keep its home, through the same
+# ordinary local control plane and launch-boundary environment cmd_relaunch uses.
+# The parent has no other way to reach a remote endpoint: bin/fm-control.sh
+# refuses every remote record on the parent side.
+cmd_stop() {
+  local id=$1
+  local -a stop_env
+
+  validate_id "$id"
+  validate_home "$id"
+  remote_endpoint_require "$id"
+  stop_env=(FM_HOME="$FM_ROOT" FM_ROOT_OVERRIDE="$FM_ROOT"
+    FM_STATE_OVERRIDE="$CONTROL_STATE" FM_DATA_OVERRIDE="$CONTROL_DATA"
+    FM_CONFIG_OVERRIDE="$TARGET_HOME/config")
+  [ "$REMOTE_ENDPOINT_BACKEND" != herdr ] || stop_env=("HERDR_SESSION=$REMOTE_HERDR_SESSION" "${stop_env[@]}")
+  env "${stop_env[@]}" "$SCRIPT_DIR/fm-control.sh" "$id" exit
+}
+
 cmd_send_body() {
   local id=$1 message=$2 delivery_mode=${3:-} rec ring_rc=0 meta meta_lock
   validate_id "$id"
@@ -560,6 +579,7 @@ cmd_retire() {
 case "${1:-}" in
   launch) shift; [ "$#" -ge 5 ] && [ "$#" -le 6 ] || usage; cmd_launch "$@" ;;
   relaunch) shift; [ "$#" -eq 4 ] || usage; cmd_relaunch "$@" ;;
+  stop) shift; [ "$#" -eq 1 ] || usage; cmd_stop "$1" ;;
   state) shift; [ "$#" -eq 1 ] || usage; validate_id "$1"; validate_home "$1"; state_value "$1" ;;
   route) shift; [ "$#" -eq 1 ] || usage; cmd_route "$1" ;;
   send) shift; [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage; cmd_send "$@" ;;

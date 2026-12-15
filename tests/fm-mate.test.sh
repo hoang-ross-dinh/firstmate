@@ -138,6 +138,7 @@ test_ssh_adapter_maps_every_verb() {
   expect_on "argv: [mac] [fm-startup-memory-budget.sh] [report]" stow-report mac
   expect_on "argv: [mac] [fm-extension.sh] [receive-transfer-bind] [--opt]" extension-bind mac --opt
   expect_on "argv: [mac2] [$C] [state] [mac2]" state mac2
+  expect_on "argv: [mac] [$C] [stop] [mac]" stop mac
   pass "ssh adapter: every verb runs the same fm-on.sh command the callers ran, and an explicit ssh route behaves like the default"
 }
 
@@ -154,8 +155,6 @@ test_ssh_adapter_stdin_and_status() {
   [ "$rc" -eq 255 ] || fail "ssh's 255 was changed to $rc"
   FAKE_ON_RC=75 mate state mac >/dev/null 2>&1; rc=$?
   [ "$rc" -eq 75 ] || fail "a host script status of 75 was changed to $rc"
-  mate stop mac >/dev/null 2>&1; rc=$?
-  [ "$rc" -eq 253 ] || fail "stop on ssh exits $rc, not 253"
   pass "ssh adapter: stdin is forwarded only with --stdin and exit statuses pass through unchanged"
 }
 

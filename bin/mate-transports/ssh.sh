@@ -27,8 +27,7 @@
 #   followup clear ...           fm-x-followup.sh --clear ...
 #   stow-report                  fm-startup-memory-budget.sh report
 #   extension-bind [bind-options...]   fm-extension.sh receive-transfer-bind ...
-#   stop                         not supported yet: the host verb arrives with the
-#                                Bosun migration step, so this exits 253
+#   stop                         fm-remote-secondmate-control.sh stop <id>
 # The host command is always a basename in this checkout's bin/fm-*.sh namespace,
 # which fm-on.sh checks. Stdin is the caller's stream only when fm-mate.sh got
 # --stdin (FM_MATE_STDIN=1), as with fm-on.sh --stdin.
@@ -55,7 +54,7 @@ on() {
 case "$verb" in
   steer) on "$CTL" send-stdin "$id" "$@" ;;
   key) on "$CTL" key "$id" "$@" ;;
-  state|route|observe) on "$CTL" "$verb" "$id" ;;
+  state|route|observe|stop) on "$CTL" "$verb" "$id" ;;
   capture) on "$CTL" capture "$id" "$@" ;;
   launch|relaunch) on "$CTL" "$verb" "$id" "$@" ;;
   retire) on "$CTL" retire "$id" "$@" ;;
@@ -88,9 +87,5 @@ case "$verb" in
     ;;
   stow-report) on fm-startup-memory-budget.sh report ;;
   extension-bind) on fm-extension.sh receive-transfer-bind "$@" ;;
-  stop)
-    printf 'error: verb stop is not supported on the ssh transport yet\n' >&2
-    exit 253
-    ;;
   *) printf 'error: unknown verb: %s\n' "$verb" >&2; exit 254 ;;
 esac
