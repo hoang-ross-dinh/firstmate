@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tracked shell entrypoint for local and fm-on extension binding commands.
+# Tracked shell entrypoint for local and remote extension binding commands.
 set -eu
 set -o pipefail
 
@@ -10,7 +10,7 @@ if [ "${1:-}" = remote-bind ]; then
   package_root=$3
   shift 3
   "$SCRIPT_DIR/fm-extension.mjs" pack-transfer "$package_root" \
-    | "$SCRIPT_DIR/fm-on.sh" --stdin "$route" fm-extension.sh receive-transfer-bind "$@"
+    | "$SCRIPT_DIR/fm-mate.sh" --stdin extension-bind "$route" "$@"
   exit $?
 fi
 exec "$SCRIPT_DIR/fm-extension.mjs" "$@"
