@@ -77,7 +77,11 @@ The absence of a routed work item is not a divergence and the guard never requir
 
    ```sh
    bin/fm-captain-hold.sh hold sample-start-state --title "Choose the start state" \
-     --reason "Should the feature start enabled? A: Off until checks pass. B: On now."
+     --reason "Should the feature start enabled? A: Off until checks pass. B: On now." \
+     --summary "Decide whether the sample feature starts enabled or stays off until checks pass" \
+     --problem "The sample feature can start on or off and the choice changes what users see first" \
+     --context "Starting it on exposes it now, starting it off waits for the checks to pass first" \
+     --option "term=A,means=Off until checks pass" --option "term=B,means=On now"
    printf 'sample-start-state\tA\tOff until checks pass.\n' \
      | bin/fm-captain-hold.sh answers --source "captain interview"
    tasks-axi show sample-start-state --full

@@ -2858,6 +2858,46 @@ test_strict_hold_requires_a_board_entry() {
   pass "strict hold refuses a task that has no board entry"
 }
 
+BT_S='Decide how the sample feature starts so the first users see the right thing'
+BT_P='The sample feature can start on or off and that choice changes what users meet first'
+BT_C='Starting it on shows it now, starting it off waits until the checks have passed'
+
+test_strict_hold_creates_item_from_board_text() {
+  local home
+  home=$(strict_hold_home strict-hold-create)
+  printf '{"schema":"fm-recap.v1","tasks":{}}\n' > "$home/data/recap.json"
+  hold_with_board "$home" new-call --reason "needs a choice" --title "A new call" \
+    --summary "$BT_S" --problem "$BT_P" --context "$BT_C" --option "term=A,means=Off first"
+  assert_equals 0 "$STATUS" "a hold that carries the board text must create the item: $(cat "$home/err.txt")"
+  assert_equals "$BT_P" "$(jq -r '.tasks["new-call"].problem' "$home/data/recap.json")" "the entry lost its problem"
+  assert_equals A "$(jq -r '.tasks["new-call"].options[0].term' "$home/data/recap.json")" "the entry lost its option"
+  [ "$(cd "$home" && tasks-axi show new-call --file "$home/data/backlog.md" 2>/dev/null | grep -c 'held: yes')" = 1 ] \
+    || fail "the created item is not held"
+
+  # An existing row that has no entry gets one from the same flags.
+  hold_with_board "$home" call-1 --reason "needs a choice" \
+    --summary "$BT_S" --problem "$BT_P" --context "$BT_C" --option "term=B,means=On first"
+  assert_equals 0 "$STATUS" "an existing row with no entry must get one: $(cat "$home/err.txt")"
+  assert_equals B "$(jq -r '.tasks["call-1"].options[0].term' "$home/data/recap.json")" "the existing row got no entry"
+
+  # An item that already has an entry refuses the text flags.
+  hold_with_board "$home" call-1 --reason "again" --summary "$BT_S" --problem "$BT_P" --context "$BT_C" --option "term=B,means=m"
+  assert_equals 1 "$STATUS" "text flags on an existing entry must be refused"
+  pass "strict hold creates the item and its board entry from the board text"
+}
+
+test_strict_hold_removes_a_created_row_when_the_entry_fails() {
+  local home
+  home=$(strict_hold_home strict-hold-rollback)
+  rm "$home/data/recap.json"
+  hold_with_board "$home" new-call --reason "needs a choice" --title "A new call" \
+    --summary "$BT_S" --problem "$BT_P" --context "$BT_C" --option "term=A,means=m"
+  assert_equals 1 "$STATUS" "a hold whose entry cannot be written must fail"
+  (cd "$home" && tasks-axi show new-call --file "$home/data/backlog.md") >/dev/null 2>&1 \
+    && fail "a half-created row stayed in the backlog"
+  pass "strict hold removes a row it created when the board entry fails"
+}
+
 test_strict_off_hold_is_unchanged() {
   local home
   home=$(make_home strict-off-hold)
@@ -2916,3 +2956,5 @@ test_strict_hold_requires_board_options
 test_strict_hold_accepts_existing_options_and_questions
 test_strict_hold_requires_a_board_entry
 test_strict_off_hold_is_unchanged
+test_strict_hold_creates_item_from_board_text
+test_strict_hold_removes_a_created_row_when_the_entry_fails
