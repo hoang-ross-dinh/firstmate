@@ -53,6 +53,8 @@ Refusals, each with one line in state/bosun.log:
                                  .fm-secondmate-home names another id, or
                                  .fm-secondmate-parent lacks route=remote)
   409 already registered: <id>  (provision)
+  409 request id already used for another request   (a write op whose id names
+                                 a stored result of other input)
   403 origin not allowed: <origin>   (provision)
   400 home mismatch: bosun uses <path>   (provision)
   400 bad argument for <op>     (also retire --force: a forced retirement is an
